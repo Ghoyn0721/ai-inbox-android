@@ -1,0 +1,47 @@
+package com.aiinbox.core.ai
+
+import com.aiinbox.core.contract.*
+import kotlinx.serialization.json.*
+
+object AiResponseParser {
+    private fun extract(text: String): JsonObject {
+        var start = -1
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        for ((index, ch) in text.withIndex()) {
+            if (depth == 0 && ch != '{') continue
+            when {
+                escaped -> escaped = false
+                quoted && ch == '\\' -> escaped = true
+                ch == '"' -> quoted = !quoted
+                quoted -> continue
+                ch == '{' -> if (depth++ == 0) start = index
+                ch == '}' && --depth == 0 ->
+                    return Json.parseToJsonElement(text.substring(start, index + 1)).jsonObject
+            }
+        }
+        throw AiException(AiError.INVALID_RESPONSE)
+    }
+
+    fun parse(content: String, body: String): AiAnalysisResult = try {
+        val obj = extract(content.trim().removePrefix("```json").removeSuffix("```"))
+        fun string(name: String) = obj[name]?.jsonPrimitive?.takeIf { it.isString }
+            ?.content?.trim()?.takeIf { it.isNotEmpty() }
+        val deadline = string("deadline")?.takeIf {
+            it.lowercase() !in setOf("null", "无", "未提及", "none", "n/a") && body.contains(it)
+        }
+        AiAnalysisResult(
+            priority = PriorityLevel.valueOf(requireNotNull(string("priority")).uppercase()),
+            summary = requireNotNull(string("summary")),
+            reason = requireNotNull(string("reason")),
+            actionRequired = obj.getValue("actionRequired").jsonPrimitive.boolean,
+            suggestedAction = string("suggestedAction"),
+            deadline = deadline,
+            originalQuote = string("originalQuote")?.takeIf { body.contains(it) } ?: body.take(120),
+            confidence = obj.getValue("confidence").jsonPrimitive.double.also { require(it.isFinite()) }.coerceIn(0.0, 1.0)
+        )
+    } catch (_: Exception) {
+        throw AiException(AiError.INVALID_RESPONSE)
+    }
+}

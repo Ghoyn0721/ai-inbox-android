@@ -3,6 +3,7 @@ package com.aiinbox.assistant
 import android.content.*
 import android.os.SystemClock
 import android.service.notification.*
+import com.aiinbox.assistant.notification.PriorityAlertNotifier
 import com.aiinbox.core.contract.ListenerEventType.*
 import com.aiinbox.core.contract.ParseOptions
 import java.lang.ref.WeakReference
@@ -94,6 +95,7 @@ class InboxNotificationListenerService : NotificationListenerService() {
     }
 
     private fun capture(sbn: StatusBarNotification): Boolean {
+        if (sbn.packageName == packageName && sbn.notification.channelId == PriorityAlertNotifier.CHANNEL_ID) return false
         val settings = container.prefs.settings.value
         if (!settings.accepts(sbn.packageName, packageName)) return false
         return try {
@@ -101,7 +103,11 @@ class InboxNotificationListenerService : NotificationListenerService() {
             val options = ParseOptions(settings.ignoreOngoing, settings.ignoreGroupSummary,
                 packageName.takeIf { settings.captureSelfTest })
             runtime.event()
-            container.submit { ingestSnapshot(snapshot, options) }
+            container.submit {
+                ingestSnapshot(snapshot, options).insertedMessageIds.forEach { id ->
+                    container.submit { container.coordinator.reanalyzeMessage(id, forceBypassCache = false) }
+                }
+            }
             true
         } catch (_: Exception) {
             failure("通知字段读取失败")

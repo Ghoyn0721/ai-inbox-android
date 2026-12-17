@@ -2,6 +2,10 @@ package com.aiinbox.assistant
 
 import android.app.Application
 import android.content.Context
+import com.aiinbox.assistant.analysis.AnalysisCoordinator
+import com.aiinbox.assistant.notification.PriorityAlertNotifier
+import com.aiinbox.assistant.security.ApiKeyVault
+import com.aiinbox.core.ai.OpenAiCompatibleAnalyzer
 import com.aiinbox.core.contract.*
 import com.aiinbox.core.database.InboxRepository
 import kotlinx.coroutines.*
@@ -9,11 +13,20 @@ import kotlinx.coroutines.flow.*
 
 class AiInboxApplication : Application() {
     val container by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        container.submit { container.coordinator.runRetentionCleanupIfNeeded() }
+    }
 }
 
 class AppContainer(context: Context) {
     val prefs = ListenerPreferences(context)
     val repository = InboxRepository(context)
+    val ai = AiPreferences(context)
+    val vault = ApiKeyVault(context)
+    val analyzer = OpenAiCompatibleAnalyzer()
+    val coordinator = AnalysisCoordinator(repository, ai, vault, analyzer, PriorityAlertNotifier(context))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun submit(block: suspend InboxRepository.() -> Unit) = scope.launch {

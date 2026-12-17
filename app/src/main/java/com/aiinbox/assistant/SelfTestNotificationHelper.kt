@@ -28,7 +28,8 @@ object SelfTestNotificationHelper {
         }
         val style = NotificationCompat.MessagingStyle(Person.Builder().setName("我").build())
             .setConversationTitle("测试课程群").setGroupConversation(true)
-            .addMessage("本周五晚 23:59 截止", System.currentTimeMillis(), Person.Builder().setName("助教").build())
+            .addMessage("紧急：考试确认将在 10 分钟后截止，请立即填表，否则无法参加考试。",
+                System.currentTimeMillis(), Person.Builder().setName("助教").build())
         manager.notify(102, builder().setStyle(style).build())
         delay(400)
         send(103, "测试联系人", "[图片]")

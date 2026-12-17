@@ -2,8 +2,31 @@ package com.aiinbox.assistant
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.aiinbox.core.database.MessageAnalysisEntity
 
 class DiagnosticExporterTest {
+    @Test fun redactedAnalysisPreservesOnlyOperationalMetadata() {
+        val text = "private"
+        val result = MessageAnalysisEntity(1, "fingerprint", "ANALYZED", 123, priority = "P1",
+            summary = text, reason = text, suggestedAction = text, deadline = text,
+            originalQuote = text, errorMessage = text, modelName = "model", confidence = 0.7,
+            promptTokens = 10, completionTokens = 20)
+        val safe = DiagnosticExporter.analysisFields(result, true)
+        val raw = DiagnosticExporter.analysisFields(result, false)
+        for (field in listOf("summary", "reason", "suggestedAction", "originalQuote", "deadline", "errorMessage")) {
+            assertEquals(text, raw[field])
+            assertEquals(DiagnosticExporter.mask(text), safe[field])
+        }
+        for (field in listOf("status", "priority", "confidence", "promptTokens", "completionTokens",
+                "isFallback", "fromCache", "modelName")) {
+            assertNotNull(safe[field])
+            assertEquals(raw[field], safe[field])
+        }
+        assertFalse(safe.containsValue(text))
+        assertFalse(raw.containsKey("apiKey"))
+        assertFalse(raw.containsKey("contentFingerprint"))
+    }
+
     @Test fun nullAndShortHash() {
         assertNull(DiagnosticExporter.mask(null))
         assertEquals("[redacted len=3 sha=ba7816bf]", DiagnosticExporter.mask("abc"))

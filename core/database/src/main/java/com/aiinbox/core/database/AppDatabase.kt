@@ -64,8 +64,11 @@ interface ListenerEventDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [CapturedMessageEntity::class, ListenerEventEntity::class], version = 1, exportSchema = true)
+@Database(entities = [CapturedMessageEntity::class, ListenerEventEntity::class, ChatRuleEntity::class,
+    KeywordRuleEntity::class, MessageAnalysisEntity::class, AiUsageLogEntity::class],
+    version = 2, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
+    abstract fun analysis(): AnalysisDao
     abstract fun messages(): CapturedMessageDao
     abstract fun events(): ListenerEventDao
 
@@ -74,6 +77,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun getInstance(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "inbox.db")
+                .addMigrations(MIGRATION_1_2)
                 .build().also { instance = it }
         }
     }

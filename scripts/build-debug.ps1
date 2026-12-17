@@ -28,7 +28,7 @@ try {
         & gradle.bat wrapper --gradle-version 8.11.1 @flags
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
-    & .\gradlew.bat @flags ':core:contract:test' ':app:testDebugUnitTest' ':app:assembleDebug'
+    & .\gradlew.bat @flags ':core:contract:test' ':core:ai:test' ':app:testDebugUnitTest' ':app:assembleDebug'
     exit $LASTEXITCODE
 } finally {
     Pop-Location

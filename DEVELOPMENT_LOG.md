@@ -1,6 +1,31 @@
-# Phase 1 开发日志
+# 开发日志
 
-## 2026-12-17
+## 2026-12-17（Phase 2 MVP · 0.2.0-phase2）
+
+### 1. 阶段目标与架构落地
+
+- 阶段一 APK 经用户真机实测可正常捕获消息，随后按阶段二 MVP 目标演进至 `0.2.0-phase2`（`versionCode = 2`）。
+- 确认默认 AI 外发授权采用 **方案 B（`ALL_EXCEPT_BLACKLIST`）**：AI 默认关闭；用户填写密钥并开启 AI 后，除黑名单与不可用正文外自动允许分析，随时可在「规则」页切换为 `WHITELIST_ONLY`。
+- 新增独立纯 JVM 模块 `:core:ai`（OkHttp `4.12.0` + `kotlinx-serialization-json` `1.7.3`），支持 OpenAI 兼容 `chat/completions` 接口与 DeepSeek / 通义千问 / OpenAI / 自定义预设，强制禁止编造截止时间（`deadline` 仅接受正文逐字子串，否则归为 `null`），提供低 Token 独立连接探测与完整 `MockWebServer` 单元测试。
+- 在 `:core:contract` 扩展 `MessageFilterEngine`（黑名单优先、正文校验、白名单门控、校园关键词匹配、保守本地规则降级）。
+- 将 `:core:database` 升级为 Room `version = 2`，导出 `core/database/schemas/com.aiinbox.core.database.AppDatabase/2.json`，编写显式 `MIGRATION_1_2`（无破坏性迁移），新增 `chat_rules`、`keyword_rules`、`message_analyses`（外键 `ON DELETE CASCADE`）与 `ai_usage_logs` 表。
+- 在 `:app` 新增：
+  - `ApiKeyVault`：基于 Android Keystore AES-256-GCM 加密 API Key，并以保存的 `baseUrl` 作为 GCM AAD 绑定，防止切换端点误发旧密钥；禁止备份并零日志输出。
+  - `AnalysisCoordinator`：自动分析新入库消息，提供 24 小时指纹缓存复用、每日调用次数与估算费用上限检测、本地规则回退、紧急消息直通与普通消息 1500 ms 轻度防抖、手动重分析及过期消息清理。
+  - `PriorityAlertNotifier`：高重要性渠道 `p0_urgent_alerts` 发送 P0 紧急推送，点按经 `singleTop` `MainActivity` 深链直达对应消息详情；监听器入口显式排除本包 `p0_urgent_alerts` 渠道以防止自测回环。
+  - 四标签 Material 3 界面（`消息`、`规则`、`设置`、`状态`）与脱敏报告更新（AI 摘要/依据/建议/原句/截止时间/错误文本在脱敏报告中统一遮蔽，且永不导出密钥）。
+
+### 2. 主机独立编译、审查与复验
+
+- 首次在线主机 Gradle 全量构建（含拉取 OkHttp / MockWebServer / kotlinx-serialization 依赖与 KSP 生成 `2.json`）通过：`BUILD SUCCESSFUL in 3m 38s`，74 项任务执行，退出码 `0`，**0 Kotlin 编译警告**。
+- 独立代码复核确认 `2.json` 与 `MIGRATION_1_2` 的全部表结构、字段类型、空值约束、外键级联及索引名称完全一致；同时优化 `Messages.kt` 详情页置信度百分比及费用 `USD %.6f` 展示。
+- 优化后主机离线复编（`gradle.bat --no-daemon --offline --init-script <temp-aliyun-init.gradle> :core:contract:test :core:ai:test :core:database:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --stacktrace`）通过：`BUILD SUCCESSFUL in 43s`，退出码 `0`，**0 Kotlin 编译警告**。
+- 单元测试 **32/32 通过**；最终 Debug APK 为 `10,153,781` 字节，SHA-256 `d531e8590bd7096c3e01922f2a88f2df9c7ff8e573c1fa3366063fdd7ca69fac`。
+- 权限审查与静态隐私扫描确认新增且仅新增 `INTERNET` 与 `ACCESS_NETWORK_STATE`，零 `Log.*` 调用、零硬编码密钥、零镜像仓库污染。真机 Keystore、真实模型 API 联调、P0 推送及 v1 → v2 覆盖升级留待真机实测，详见 [测试报告](TEST_REPORT.md)。
+
+---
+
+## 2026-12-17（Phase 1 · 0.1.0-phase1）
 
 ### 1. 环境调查与工具链
 

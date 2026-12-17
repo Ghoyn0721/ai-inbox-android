@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "AiInbox"
-include(":app", ":core:contract", ":core:database")
+include(":app", ":core:contract", ":core:database", ":core:ai")

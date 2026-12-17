@@ -1,8 +1,57 @@
-# Phase 1 测试报告
+# 测试报告
 
-> **第二轮复验状态（2026-12-17）** 首轮审查修复后的主机离线缓存全量 Gradle 构建已通过，19/19 项 JVM 单元测试通过，零 Kotlin 编译警告，静态隐私扫描与 APK 权限复验通过。真机边界测试（19 项）因当前无已连接安卓设备，仍待真机验证。
+> **Phase 2 当前状态（2026-12-17，0.2.0-phase2）** 主机全量 Gradle 构建与离线复编均已通过，**32/32 项 JVM 单元测试通过**（含 `:core:ai` `MockWebServer` 测试与过滤规则测试），零 Kotlin 编译警告，KSP 导出 Room v2 Schema (`2.json`) 与显式 `MIGRATION_1_2` 一致，静态隐私扫描 0 命中。Phase 2 新增真机场景（Keystore 加解密、真实 API 联调、P0 通知深链与 v1 → v2 覆盖升级）尚待真机验证。
 
-## 第二轮主机构建（当前交付版本）
+## Phase 2 主机构建与测试（0.2.0-phase2，versionCode 2）
+
+使用 Temurin JDK 17.0.21.1+2、Gradle 8.11.1、Android SDK 35 与主机临时初始化脚本（未修改仓库官方源配置）执行：
+
+```text
+gradle.bat --no-daemon --offline --init-script <temp-aliyun-init.gradle> :core:contract:test :core:ai:test :core:database:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --stacktrace
+```
+
+首轮在线解析全量构建耗时 `3m 38s`（`74 actionable tasks: 74 executed`），详情页格式微调后离线复编耗时 `43s`（`74 actionable tasks: 7 executed, 67 up-to-date`），退出码 `0`，**Kotlin 编译警告为 0**。
+
+| 测试类或任务 | 结果 | 耗时 |
+|---|---|---|
+| `com.aiinbox.core.contract.ParserTest` | 13/13 通过 | 0.054 s |
+| `com.aiinbox.core.contract.MessageDeduplicatorTest` | 4/4 通过 | 0.142 s |
+| `com.aiinbox.core.contract.MessageFilterEngineTest` | 6/6 通过 | 0.038 s |
+| `com.aiinbox.core.ai.OpenAiCompatibleAnalyzerTest` | 6/6 通过 | 2.943 s |
+| `com.aiinbox.assistant.DiagnosticExporterTest` | 3/3 通过 | 0.071 s |
+| `:core:database:testDebugUnitTest` | NO-SOURCE，无 Android 单元测试源 | — |
+
+共 **32/32 通过**，失败 0，错误 0，跳过 0。KSP 已导出 `core/database/schemas/com.aiinbox.core.database.AppDatabase/2.json`（`identityHash = ad71e5c57edc280cde376d0170267790`），人工与脚本对照确认 `MIGRATION_1_2` 的建表语句、外键级联和 7 项索引名称与 `2.json` 一致。
+
+| Phase 2 产物与审计 | 结果 |
+|---|---|
+| 路径 | `app/build/outputs/apk/debug/app-debug.apk` |
+| 大小 | 10,153,781 字节（约 9.68 MB） |
+| SHA-256 | `d531e8590bd7096c3e01922f2a88f2df9c7ff8e573c1fa3366063fdd7ca69fac` |
+| `aapt2 dump badging` | `com.aiinbox.assistant` · `versionCode=2` · `versionName=0.2.0-phase2` · `targetSdk=35` |
+| `aapt2 dump permissions` | `INTERNET`、`ACCESS_NETWORK_STATE`、`RECEIVE_BOOT_COMPLETED`、`POST_NOTIFICATIONS` 及 AndroidX `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` |
+| 静态隐私与安全扫描 | 全仓库扫描 `android.util.Log`、`Log.*`、硬编码 `sk-*`、镜像仓库地址、`fallbackToDestructiveMigration`、`material-icons-extended` 命中 **0 条** |
+
+### Phase 2 真机验证清单
+
+| 场景 | 操作与核对点 | 状态 |
+|---|---|---|
+| Room v1 → v2 覆盖升级 | 在已装 Phase 1 APK 的手机上覆盖安装，核对历史消息与日志保留且无崩溃 | 待真机验证 |
+| Android Keystore 密钥存储 | 在「设置」保存 API Key，重启应用后验证仍可解密；修改 Base URL 后确认提示重填密钥 | 待真机验证 |
+| 真实模型 API 连接测试 | 配置 DeepSeek / 通义千问 / OpenAI 兼容服务点击「测试连接」，核对成功与错误分类反馈 | 待真机验证 |
+| 方案 B 外发策略与黑白名单 | 默认 `ALL_EXCEPT_BLACKLIST` 下拉黑某会话确认不外发；切换 `WHITELIST_ONLY` 确认仅白名单外发 | 待真机验证 |
+| 截止时间防编造与详情核对 | 发送无明确截止时间的通知，确认分析详情显示「未提及」；有明确时间时逐字展示 | 待真机验证 |
+| P0 紧急推送与深链回跳 | 触发 P0 通知，验证前台/冷启动点击均直达消息详情；开启自测采集同步通知栏确认不回环入库 | 待真机验证 |
+| 每日限额、缓存与本地回退 | 每日调用次数设为 0 触发本地规则回退；检查「状态」页今日/累计 Token 与费用统计及脱敏导出 | 待真机验证 |
+| 保留期限清理与单条/全量删除 | 切换保留期限与删除单条消息，验证分析级联删除及清空数据后密钥清除 | 待真机验证 |
+
+---
+
+## Phase 1 主机构建记录（0.1.0-phase1，历史基线）
+
+> Phase 1 阶段用户已完成真机安装并确认可正常接收通知消息；以下为 Phase 1 主机构建基线。
+
+### Phase 1 第二轮主机构建
 
 使用 Temurin JDK 17.0.21.1+2、Gradle 8.11.1、Android SDK 35 与同一临时阿里云 Maven 初始化脚本（离线命中首轮本地缓存，未修改仓库官方源配置）执行：
 

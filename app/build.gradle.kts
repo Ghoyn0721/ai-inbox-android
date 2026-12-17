@@ -12,8 +12,8 @@ android {
         applicationId = "com.aiinbox.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-phase1"
+        versionCode = 2
+        versionName = "0.2.0-phase2"
     }
     buildFeatures {
         compose = true
@@ -29,6 +29,7 @@ kotlin { jvmToolchain(17) }
 dependencies {
     implementation(project(":core:contract"))
     implementation(project(":core:database"))
+    implementation(project(":core:ai"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.compose.ui)

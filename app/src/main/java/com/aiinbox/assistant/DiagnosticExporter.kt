@@ -18,6 +18,19 @@ object DiagnosticExporter {
 
     private fun JSONObject.field(key: String, value: Any?) = put(key, value ?: JSONObject.NULL)
 
+    internal fun analysisFields(a: MessageAnalysisEntity, redacted: Boolean): Map<String, Any?> {
+        fun safe(value: String?) = if (redacted) mask(value) else value
+        return with(a) {
+            mapOf("messageId" to messageId, "createdAtMillis" to createdAtMillis, "status" to status,
+                "priority" to priority, "confidence" to confidence, "actionRequired" to actionRequired,
+                "isFallback" to isFallback, "fromCache" to fromCache, "modelName" to modelName,
+                "promptTokens" to promptTokens, "completionTokens" to completionTokens,
+                "estimatedCostUsd" to estimatedCostUsd, "alertNotifiedAtMillis" to alertNotifiedAtMillis,
+                "summary" to safe(summary), "reason" to safe(reason), "suggestedAction" to safe(suggestedAction),
+                "deadline" to safe(deadline), "originalQuote" to safe(originalQuote), "errorMessage" to safe(errorMessage))
+        }
+    }
+
     private fun message(m: CapturedMessageEntity, redacted: Boolean): JSONObject {
         fun safe(value: String?) = if (redacted) mask(value) else value
         val meta = runCatching { JSONObject(m.diagnosticMetaJson) }.getOrDefault(JSONObject())
@@ -73,6 +86,12 @@ object DiagnosticExporter {
                     .put("wechatCount", wechatCount).put("wecomCount", wecomCount)
                     .put("incompleteCount", incompleteCount)
             })
+            .put("aiUsage", with(data.usage) {
+                JSONObject().put("todayCalls", todayCalls).put("todayTokens", todayTokens)
+                    .put("todayCostUsd", todayCostUsd).put("totalCalls", totalCalls)
+                    .put("totalTokens", totalTokens).put("totalCostUsd", totalCostUsd)
+                    .put("cacheHits", cacheHits).put("fallbacks", fallbacks).put("errors", errors)
+            })
             .put("events", JSONArray(data.events.map {
                 JSONObject().field("id", it.id).field("createdAtMillis", it.createdAtMillis)
                     .field("eventType", it.eventType).field("packageName", it.packageName)
@@ -86,6 +105,13 @@ object DiagnosticExporter {
                 data.messages.forEachIndexed { index, item ->
                     if (index > 0) writer.append(',')
                     writer.appendLine().append(message(item, redacted).toString())
+                }
+                writer.appendLine("],\"analyses\":[")
+                data.analyses.forEachIndexed { index, analysis ->
+                    if (index > 0) writer.append(',')
+                    val obj = JSONObject()
+                    analysisFields(analysis, redacted).forEach { (name, value) -> obj.field(name, value) }
+                    writer.appendLine().append(obj.toString())
                 }
                 writer.appendLine("]}")
             }

@@ -1,6 +1,8 @@
 package com.aiinbox.assistant
 
 import android.os.Bundle
+import android.content.Intent
+import com.aiinbox.assistant.notification.PriorityAlertNotifier.Companion.EXTRA_OPEN_MESSAGE_ID
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,9 +30,23 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
+    private var pendingMessage by mutableStateOf<Long?>(null)
+
+    private fun handleIntent(intent: Intent) {
+        pendingMessage = intent.getLongExtra(EXTRA_OPEN_MESSAGE_ID, -1L).takeIf { it > 0 }
+        intent.removeExtra(EXTRA_OPEN_MESSAGE_ID)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIntent(intent)
         setContent {
             val scheme = if (isSystemInDarkTheme()) darkColorScheme(
                 primary = Color(0xFFACCEE3), onPrimary = Color(0xFF112F42),
@@ -45,7 +61,7 @@ class MainActivity : ComponentActivity() {
                 surfaceContainer = Color(0xFFEDF1F4), surfaceVariant = Color(0xFFE9EFF3),
                 onSurfaceVariant = Color(0xFF4A5A65)
             )
-            MaterialTheme(colorScheme = scheme) { Inbox() }
+            MaterialTheme(colorScheme = scheme) { Inbox(pendingMessage, { pendingMessage = null }) }
         }
     }
 }
@@ -62,11 +78,19 @@ internal fun RuntimeSnapshot.label() = when (connectionStatus) {
 }
 
 @Composable
-private fun Inbox(vm: UiViewModel = viewModel()) {
+private fun Inbox(pending: Long?, consumed: () -> Unit, vm: UiViewModel = viewModel()) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("消息" to Icons.Default.Email, "状态" to Icons.Default.Settings, "日志" to Icons.AutoMirrored.Filled.List)
+    val tabs = listOf("消息" to Icons.Default.Email, "规则" to Icons.AutoMirrored.Filled.List,
+        "设置" to Icons.Default.Settings, "状态" to Icons.Default.Info)
+    LaunchedEffect(pending) {
+        pending?.let {
+            tab = 0
+            vm.selected.value = it
+            consumed()
+        }
+    }
     val permissions by vm.permissions.collectAsStateWithLifecycle()
     val runtime by ListenerRuntimeState.snapshot.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
@@ -97,7 +121,7 @@ private fun Inbox(vm: UiViewModel = viewModel()) {
                 Text(tabs[tab].first, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 if (tab == 0) {
                     val ok = permissions.access && runtime.connectionStatus == ConnectionStatus.CONNECTED
-                    Surface(onClick = { tab = 1 }, shape = MaterialTheme.shapes.large,
+                    Surface(onClick = { tab = 3 }, shape = MaterialTheme.shapes.large,
                         color = if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer) {
                         Text(if (permissions.access) "已授权 · ${runtime.label()}" else "未授权 · 前往状态",
                             Modifier.padding(horizontal = 12.dp, vertical = 7.dp), style = MaterialTheme.typography.labelMedium)
@@ -106,8 +130,9 @@ private fun Inbox(vm: UiViewModel = viewModel()) {
             }
             when (tab) {
                 0 -> Messages(vm)
-                1 -> Status(vm, permissions, runtime)
-                else -> Logs(vm)
+                1 -> RulesScreen(vm)
+                2 -> SettingsScreen(vm)
+                else -> Status(vm, permissions, runtime)
             }
         }
     }
@@ -126,7 +151,7 @@ internal fun Caption(text: String) {
 }
 
 @Composable
-private fun Logs(vm: UiViewModel) {
+internal fun Logs(vm: UiViewModel) {
     val stats by vm.stats.collectAsStateWithLifecycle()
     val events by vm.events.collectAsStateWithLifecycle()
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {

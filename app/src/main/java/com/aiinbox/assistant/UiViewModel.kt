@@ -4,15 +4,18 @@ import android.app.Application
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.aiinbox.core.contract.ListenerEventType
+import com.aiinbox.core.ai.OpenAiCompatibleAnalyzer
+import com.aiinbox.core.contract.*
+import java.time.LocalDate
 import com.aiinbox.core.database.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 
-enum class Filter(val label: String, val source: String? = null) {
-    ALL("全部"), WECHAT("微信", "WECHAT"), WECOM("企业微信", "WECOM"),
-    SELF("自测", "SELF_TEST"), INCOMPLETE("不完整/异常")
+enum class Filter(val label: String, val source: String? = null, val priority: String? = null) {
+    ALL("全部"), URGENT("P0 紧急", priority = "P0"), IMPORTANT("P1 重要", priority = "P1"),
+    REFERENCE("P2 参考", priority = "P2"), WECHAT("微信", "WECHAT"), WECOM("企业微信", "WECOM"),
+    SELF("自测", "SELF_TEST"), INCOMPLETE("待分析/异常")
 }
 
 sealed interface Feedback {
@@ -34,9 +37,105 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
     val filter = MutableStateFlow(Filter.ALL)
     val query = MutableStateFlow("")
     val messages = combine(filter, query) { f, q -> f to q }.flatMapLatest { (f, q) ->
-        repo.observeMessages(f.source, f == Filter.INCOMPLETE, q)
+        repo.observeMessagesWithAnalysis(f.source, f.priority, f == Filter.INCOMPLETE, q.trim().ifEmpty { null })
     }.stateIn(viewModelScope, started, emptyList())
     val busy = MutableStateFlow(false)
+    val ai = container.ai
+    val keyStatus = MutableStateFlow(container.vault.maskedPreview())
+    val connection = MutableStateFlow<String?>(null)
+    val selected = MutableStateFlow<Long?>(null)
+    val detail = selected.flatMapLatest { id ->
+        if (id == null) flowOf(null) else repo.observeMessage(id).onEach {
+            if (it == null && selected.compareAndSet(id, null)) notice("消息已删除或过期")
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val chats = repo.observeChatRules().stateIn(viewModelScope, started, emptyList())
+    val keywords = repo.observeKeywordRules().stateIn(viewModelScope, started, emptyList())
+    val recent = repo.observeRecentConversations().stateIn(viewModelScope, started, emptyList())
+    val usage = flow {
+        while (true) {
+            emit(LocalDate.now().toString())
+            delay(60_000)
+        }
+    }.distinctUntilChanged().flatMapLatest { repo.observeUsageStats(it) }
+        .stateIn(viewModelScope, started, AiUsageStats())
+
+    fun reanalyze(id: Long) = runAction {
+        withContext(Dispatchers.IO) { container.coordinator.reanalyzeMessage(id) }
+        notice("分析状态已更新")
+    }
+
+    fun delete(id: Long) = runAction {
+        selected.value = null
+        withContext(Dispatchers.IO) { container.coordinator.delete(id) }
+        notice("消息已删除")
+    }
+
+    fun addRule(value: String, action: RuleAction, target: RuleMatchTarget, source: String?) = runAction {
+        if (value.isBlank()) return@runAction
+        repo.upsertChatRule(ChatRuleEntity(value = value.trim(), action = action.name, target = target.name, sourceType = source))
+        notice(if (action == RuleAction.BLACKLIST) "已加入黑名单" else "已加入白名单")
+    }
+
+    fun removeRule(id: Long) = runAction { repo.deleteChatRule(id) }
+    fun addKeyword(word: String) = runAction {
+        if (word.isNotBlank()) repo.insertKeywords(listOf(KeywordRuleEntity(keyword = word.trim())))
+    }
+    fun removeKeyword(id: Long) = runAction { repo.deleteKeywordRule(id) }
+    fun resetKeywords() = runAction { repo.resetDefaultKeywords() }
+
+    fun cleanup(days: Int? = null) = runAction {
+        if (days != null) ai.setRetention(days)
+        val count = withContext(Dispatchers.IO) { container.coordinator.runRetentionCleanupIfNeeded(true) }
+        notice("已删除 $count 条过期消息")
+    }
+
+    fun saveAi(config: AiConfig, secret: String) = runAction {
+        val vault = container.vault
+        if (runCatching { OpenAiCompatibleAnalyzer.endpoint(config.baseUrl) }.isFailure ||
+            config.model.isBlank() || config.model.any { it.isWhitespace() }) {
+            notice("请检查 HTTPS 地址和模型名")
+            return@runAction
+        }
+        val old = ai.config.value
+        val saved = withContext(Dispatchers.IO) { vault.getApiKey(old.baseUrl) }
+        if (listOfNotNull(saved, secret.takeIf { it.isNotBlank() }).any {
+                config.model.contains(it) || config.baseUrl.contains(it)
+            }) {
+            notice("请勿将密钥填入地址或模型名")
+            return@runAction
+        }
+        if (secret.isBlank() && vault.hasApiKey() && old.baseUrl != config.baseUrl) {
+            notice("切换地址时请填写新密钥或先清除旧密钥")
+            return@runAction
+        }
+        if (config.enabled && secret.isBlank() && saved == null) {
+            notice("请先保存 API Key")
+            return@runAction
+        }
+        if (secret.isNotBlank()) withContext(Dispatchers.IO) { vault.saveApiKey(secret, config.baseUrl) }
+        ai.save(config)
+        keyStatus.value = vault.maskedPreview()
+        connection.value = null
+        notice("AI 设置已保存")
+    }
+
+    fun clearKey() = runAction {
+        ai.save(ai.config.value.copy(enabled = false))
+        withContext(Dispatchers.IO) { container.vault.clearApiKey() }
+        keyStatus.value = container.vault.maskedPreview()
+        connection.value = null
+        notice("密钥已清除，AI 已关闭")
+    }
+
+    fun probe() = runAction {
+        connection.value = "测试中…"
+        val config = ai.config.value
+        connection.value = withContext(Dispatchers.IO) {
+            val key = container.vault.getApiKey(config.baseUrl) ?: return@withContext "请先保存有效密钥"
+            container.analyzer.testConnection(config, key).message
+        }
+    }
 
     fun refresh() { permissions.value = NotificationAccessHelper.read(getApplication()) }
     fun save(value: ListenerSettings) = container.prefs.save(value)
@@ -70,11 +169,15 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clear() = runAction {
         withContext(Dispatchers.IO) {
-            repo.clearAll()
+            container.coordinator.clearAll()
+            container.prefs.save(ListenerSettings())
             DiagnosticExporter.clearCache(getApplication())
         }
+        keyStatus.value = container.vault.maskedPreview()
+        connection.value = null
         query.value = ""
-        notice("消息、历史日志和报告缓存已清空")
+        filter.value = Filter.ALL
+        notice("数据与密钥已清空，已恢复默认设置")
     }
 
     fun export(redacted: Boolean = true) = runAction {

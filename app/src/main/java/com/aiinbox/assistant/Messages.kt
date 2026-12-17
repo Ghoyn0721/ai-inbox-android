@@ -15,21 +15,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.aiinbox.core.database.CapturedMessageEntity
+import com.aiinbox.core.database.MessageWithAnalysis
+import com.aiinbox.core.contract.RuleAction
+import com.aiinbox.core.contract.RuleMatchTarget
 
 @Composable
 internal fun Messages(vm: UiViewModel) {
     val filter by vm.filter.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
-    var selected by remember { mutableStateOf<CapturedMessageEntity?>(null) }
+    val selected by vm.detail.collectAsStateWithLifecycle()
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Filter.entries.forEach { option ->
             FilterChip(selected = option == filter, onClick = { vm.filter.value = option }, label = { Text(option.label) })
         }
     }
     OutlinedTextField(query, { vm.query.value = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        singleLine = true, placeholder = { Text("搜索会话、发送者或正文") },
+        singleLine = true, placeholder = { Text("搜索会话、发送者、正文或摘要") },
         leadingIcon = { Icon(Icons.Default.Search, null) }, shape = MaterialTheme.shapes.large)
     if (messages.isEmpty()) {
         Spacer(Modifier.height(24.dp))
@@ -39,15 +41,41 @@ internal fun Messages(vm: UiViewModel) {
         }
     }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-        items(messages, key = { it.id }) { message ->
-            MessageRow(message) { selected = message }
+        items(messages, key = { it.message.id }) { item ->
+            MessageRow(item) { vm.selected.value = item.message.id }
         }
     }
-    selected?.let { Details(it) { selected = null } }
+    selected?.let { key(it.message.id) { Details(vm, it) { vm.selected.value = null } } }
 }
 
 @Composable
-private fun MessageRow(m: CapturedMessageEntity, onClick: () -> Unit) {
+private fun AnalysisBadge(item: MessageWithAnalysis) {
+    val result = item.analysis
+    val level = result?.priority
+    val colors = MaterialTheme.colorScheme
+    val color = when (level) {
+        "P0" -> colors.errorContainer
+        "P1" -> colors.tertiaryContainer
+        "P2" -> colors.secondaryContainer
+        else -> colors.surfaceVariant
+    }
+    val status = when (result?.status) {
+        "CACHE_HIT" -> "缓存"
+        "ANALYZED" -> "AI"
+        "LOCAL_FALLBACK" -> "本地"
+        "FAILED" -> "分析失败"
+        "SKIPPED" -> "已跳过"
+        else -> "待分析"
+    }
+    Surface(shape = MaterialTheme.shapes.small, color = color) {
+        Text(listOfNotNull(level, status).joinToString(" · "), Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun MessageRow(item: MessageWithAnalysis, onClick: () -> Unit) {
+    val m = item.message
     val source = Filter.entries.firstOrNull { it.source == m.sourceType }?.label ?: m.sourceType
     val badges = buildList {
         if (m.sender == null) add("发送者未提供")
@@ -65,12 +93,20 @@ private fun MessageRow(m: CapturedMessageEntity, onClick: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(source, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                AnalysisBadge(item)
                 Caption(time(m.receivedAtMillis))
             }
             val label = m.groupName ?: m.conversationLabel ?: "会话未提供"
             Text(label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (m.sender != null && m.sender != label) Caption("发送者 · ${m.sender}")
-            m.body?.let { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            item.analysis?.summary?.takeIf { it != m.body }?.let {
+                Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            m.body?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item.analysis?.deadline?.let {
+                Text("截止 · $it", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+            }
             if (badges.isNotEmpty()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     badges.forEach {
@@ -87,7 +123,21 @@ private fun MessageRow(m: CapturedMessageEntity, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Details(m: CapturedMessageEntity, close: () -> Unit) {
+private fun Details(vm: UiViewModel, item: MessageWithAnalysis, close: () -> Unit) {
+    val m = item.message
+    val a = item.analysis
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val target = when {
+        !m.conversationLabel.isNullOrBlank() -> RuleMatchTarget.CONVERSATION
+        !m.groupName.isNullOrBlank() -> RuleMatchTarget.GROUP
+        else -> RuleMatchTarget.SENDER
+    }
+    val value = when (target) {
+        RuleMatchTarget.CONVERSATION -> m.conversationLabel
+        RuleMatchTarget.GROUP -> m.groupName
+        else -> m.sender
+    }.orEmpty()
+    var confirm by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val fields = listOf(
         "本地 ID" to m.id,
@@ -118,7 +168,38 @@ private fun Details(m: CapturedMessageEntity, close: () -> Unit) {
     ModalBottomSheet(onDismissRequest = close) {
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-            item { Text("消息详情", style = MaterialTheme.typography.titleLarge) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AnalysisBadge(item)
+                    Text(a?.summary ?: "消息详情", style = MaterialTheme.typography.titleLarge)
+                    a?.reason?.let { Text("依据 · $it") }
+                    Text("截止时间 · ${a?.deadline ?: "未提及"}")
+                    if (a?.priority != null) {
+                        Text("需要行动 · " + if (a.actionRequired) "是" else "否")
+                        Text("建议 · ${a.suggestedAction ?: "无"}")
+                        Text("原句 · ${a.originalQuote.orEmpty()}")
+                        val confidenceText = a.confidence?.let { "%.0f%%".format(it * 100) } ?: "未知"
+                        Caption("置信度 $confidenceText · ${a.modelName ?: "本地规则"}")
+                        Caption("输入 ${a.promptTokens} / 输出 ${a.completionTokens} tokens · USD %.6f".format(a.estimatedCostUsd))
+                    }
+                    a?.errorMessage?.let { Caption("异常 · $it") }
+                    Button(onClick = { vm.reanalyze(m.id) }, enabled = !busy) { Text("重新分析") }
+                    if (value.isNotBlank()) {
+                        Caption("规则对象 · $value")
+                        Row {
+                            TextButton(onClick = { vm.addRule(value, RuleAction.WHITELIST, target, m.sourceType) },
+                                enabled = !busy) { Text("加白名单") }
+                            TextButton(onClick = { vm.addRule(value, RuleAction.BLACKLIST, target, m.sourceType) },
+                                enabled = !busy) { Text("拉黑") }
+                        }
+                    }
+                    TextButton(onClick = { confirm = true }, enabled = !busy) {
+                        Text("删除此消息", color = MaterialTheme.colorScheme.error)
+                    }
+                    HorizontalDivider()
+                    Text("原始通知字段", style = MaterialTheme.typography.titleMedium)
+                }
+            }
             items(fields) { (key, value) ->
                 Column {
                     Caption(key)
@@ -134,4 +215,8 @@ private fun Details(m: CapturedMessageEntity, close: () -> Unit) {
             }
         }
     }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("删除消息和对应分析？") },
+        confirmButton = { TextButton(onClick = { vm.delete(m.id) }) { Text("删除") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
 }
