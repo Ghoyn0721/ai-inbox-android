@@ -1,0 +1,14 @@
+local.properties
+.gradle/
+**/build/
+.idea/
+*.iml
+*.jks
+*.keystore
+.env
+.env.*
+captures/
+.cxx/
+.kotlin/
+*.apk
+ai-inbox-report-*.json

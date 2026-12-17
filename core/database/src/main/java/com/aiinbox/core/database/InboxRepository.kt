@@ -1,0 +1,79 @@
+package com.aiinbox.core.database
+
+import android.content.Context
+import androidx.room.withTransaction
+import com.aiinbox.core.contract.*
+import com.aiinbox.core.contract.ListenerEventType.*
+
+data class IngestSummary(val inserted: Int, val duplicates: Int, val ignoredReason: String? = null)
+data class ExportSnapshot(
+    val stats: MessageStats,
+    val events: List<ListenerEventEntity>,
+    val messages: List<CapturedMessageEntity>
+)
+
+class InboxRepository(
+    private val db: AppDatabase,
+    private val parser: NotificationParser = WeChatWeComNotificationParser(),
+    private val dedupe: MessageDeduplicator = MessageDeduplicator()
+) {
+    constructor(context: Context) : this(AppDatabase.getInstance(context))
+
+    private val messages = db.messages()
+    private val events = db.events()
+
+    fun observeMessages(sourceType: String?, onlyIncomplete: Boolean, query: String?) =
+        messages.observeMessages(sourceType, onlyIncomplete, query?.trim()?.ifEmpty { null })
+    fun observeStats() = messages.observeStats()
+    fun observeEvents() = events.observeRecent()
+
+    suspend fun ingestSnapshot(snapshot: RawNotificationSnapshot, options: ParseOptions) = db.withTransaction {
+        val outcome = parser.parse(snapshot, options)
+        if (outcome is ParseOutcome.Ignored) {
+            log(FILTERED_OUT, "已跳过通知", snapshot.packageName, outcome.reason)
+            return@withTransaction IngestSummary(0, 0, outcome.reason)
+        }
+        outcome as ParseOutcome.Parsed
+        outcome.warning?.let { log(PARSE_WARNING, "解析存在限制", snapshot.packageName, it) }
+        var duplicates = 0
+        for (message in outcome.messages) {
+            val fingerprint = dedupe.computeFingerprint(message)
+            // 历史 MessagingStyle 条目可能在很久之后再次出现。
+            val since = if (message.sourceMessageTimeMillis != null) Long.MIN_VALUE
+                else message.receivedAtMillis.coerceAtLeast(Long.MIN_VALUE + 15_000) - 15_000
+            val candidates = messages.findRecentByFingerprint(fingerprint, since).map {
+                DedupeExistingRecord(it.id, it.dedupeFingerprint, it.notificationKey,
+                    it.receivedAtMillis, it.sourceMessageTimeMillis, it.foldedCount)
+            }
+            val now = System.currentTimeMillis()
+            when (val decision = dedupe.decide(message, fingerprint, candidates)) {
+                DedupeDecision.KeepNew -> messages.insert(message.toEntity(fingerprint, now))
+                is DedupeDecision.DuplicateOf -> {
+                    duplicates++
+                    messages.markDuplicate(decision.existingId, now)
+                    log(DEDUP_SKIPPED, "已合并重复消息", snapshot.packageName, decision.reason)
+                }
+            }
+        }
+        IngestSummary(outcome.messages.size - duplicates, duplicates)
+    }
+
+    private suspend fun log(type: ListenerEventType, summary: String, pkg: String?, detail: String?) {
+        events.insert(ListenerEventEntity(createdAtMillis = System.currentTimeMillis(), eventType = type.name,
+            packageName = pkg, summary = summary, detail = detail))
+        events.trimToLatest()
+    }
+
+    suspend fun recordEvent(type: ListenerEventType, summary: String, packageName: String? = null, detail: String? = null) =
+        db.withTransaction { log(type, summary, packageName, detail) }
+
+    suspend fun clearAll() = db.withTransaction {
+        messages.deleteAll()
+        events.deleteAll()
+        log(CLEARED, "本地记录已清空", null, null)
+    }
+
+    suspend fun exportSnapshot() = db.withTransaction {
+        ExportSnapshot(messages.getStats(), events.getRecentSnapshot(), messages.getAllSnapshot())
+    }
+}
