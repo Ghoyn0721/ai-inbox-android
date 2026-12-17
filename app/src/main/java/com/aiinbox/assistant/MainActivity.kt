@@ -120,12 +120,10 @@ private fun Inbox(pending: Long?, consumed: () -> Unit, vm: UiViewModel = viewMo
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(tabs[tab].first, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 if (tab == 0) {
-                    val ok = permissions.access && runtime.connectionStatus == ConnectionStatus.CONNECTED
-                    Surface(onClick = { tab = 3 }, shape = MaterialTheme.shapes.large,
-                        color = if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer) {
-                        Text(if (permissions.access) "已授权 · ${runtime.label()}" else "未授权 · 前往状态",
-                            Modifier.padding(horizontal = 12.dp, vertical = 7.dp), style = MaterialTheme.typography.labelMedium)
-                    }
+                    val enabled by vm.settings.collectAsStateWithLifecycle()
+                    val count = listOf(enabled.captureWeChat, enabled.captureWeCom, enabled.captureQq,
+                        enabled.captureQqMail, enabled.captureGmail, enabled.captureSelfTest).count { it }
+                    ListeningPill(permissions.access, runtime.connectionStatus, count) { tab = 3 }
                 }
             }
             when (tab) {

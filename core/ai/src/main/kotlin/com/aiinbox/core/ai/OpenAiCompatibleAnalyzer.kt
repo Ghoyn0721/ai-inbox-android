@@ -28,7 +28,7 @@ class OpenAiCompatibleAnalyzer : AiAnalyzer {
     }
 
     override suspend fun analyze(config: AiConfig, apiKey: String, request: AiAnalysisRequest) =
-        execute(config, apiKey, request) { content, usage ->
+        execute(config, apiKey, AiPromptBuilder.SYSTEM, AiPromptBuilder.user(request)) { content, usage ->
             val input = usage?.get("prompt_tokens")?.jsonPrimitive?.longOrNull?.coerceAtLeast(0) ?: 0
             val output = usage?.get("completion_tokens")?.jsonPrimitive?.longOrNull?.coerceAtLeast(0) ?: 0
             val cost = (input * config.inputPricePerMillionUsd + output * config.outputPricePerMillionUsd) / 1e6
@@ -37,14 +37,22 @@ class OpenAiCompatibleAnalyzer : AiAnalyzer {
             analysis.copy(promptTokens = input, completionTokens = output, estimatedCostUsd = cost)
         }
 
+    override suspend fun generateKeywords(config: AiConfig, apiKey: String, statusProfile: String) =
+        execute(config, apiKey, AiPromptBuilder.KEYWORD_SYSTEM, AiPromptBuilder.keywordUser(statusProfile)) { content, _ ->
+            val groups = AiResponseParser.parseKeywordGroups(content)
+            require(!groups.toString().contains(apiKey))
+            KeywordGenerationResult(groups, fromAi = true)
+        }
+
     override suspend fun testConnection(config: AiConfig, apiKey: String) = try {
-        execute(config, apiKey, null) { _, _ -> AiConnectionTestResult(true, "连接成功") }
+        execute(config, apiKey, null, "Reply OK") { _, _ -> AiConnectionTestResult(true, "连接成功") }
     } catch (error: AiException) {
         AiConnectionTestResult(false, error.error.name)
     }
 
     private suspend fun <T> execute(
-        config: AiConfig, apiKey: String, analysis: AiAnalysisRequest?, parse: (String, JsonObject?) -> T
+        config: AiConfig, apiKey: String, system: String?, user: String,
+        parse: (String, JsonObject?) -> T
     ): T = withContext(Dispatchers.IO) {
         try {
             val target = endpoint(config.baseUrl)
@@ -52,15 +60,15 @@ class OpenAiCompatibleAnalyzer : AiAnalyzer {
             val payload = buildJsonObject {
                 put("model", config.model)
                 put("temperature", 0)
-                put("max_tokens", if (analysis == null) 16 else 512)
+                put("max_tokens", if (system == null) 16 else 512)
                 putJsonArray("messages") {
-                    if (analysis != null) addJsonObject {
+                    if (system != null) addJsonObject {
                         put("role", "system")
-                        put("content", AiPromptBuilder.SYSTEM)
+                        put("content", system)
                     }
                     addJsonObject {
                         put("role", "user")
-                        put("content", analysis?.let(AiPromptBuilder::user) ?: "Reply OK")
+                        put("content", user)
                     }
                 }
             }
@@ -78,7 +86,7 @@ class OpenAiCompatibleAnalyzer : AiAnalyzer {
                     val root = Json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
                     val content = root.getValue("choices").jsonArray.first().jsonObject
                         .getValue("message").jsonObject.getValue("content").jsonPrimitive
-                    require(content.isString && content.content.isNotBlank())
+                    require(content.isString && content.content.isNotBlank() && !content.content.contains(apiKey))
                     parse(content.content, root["usage"] as? JsonObject)
                 }
         } catch (e: CancellationException) {

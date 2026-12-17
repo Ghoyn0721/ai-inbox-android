@@ -62,6 +62,7 @@ internal fun RulesScreen(vm: UiViewModel) {
                 }
             }
         }
+        ProfileKeywords(vm)
         Panel {
             Text("会话规则", style = MaterialTheme.typography.titleMedium)
             Caption("去除首尾空格后精确匹配，忽略大小写。")
@@ -109,6 +110,72 @@ internal fun RulesScreen(vm: UiViewModel) {
     if (reset) AlertDialog(onDismissRequest = { reset = false }, title = { Text("用默认关键词替换当前列表？") },
         confirmButton = { TextButton(onClick = { vm.resetKeywords(); reset = false }) { Text("恢复") } },
         dismissButton = { TextButton(onClick = { reset = false }) { Text("取消") } })
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProfileKeywords(vm: UiViewModel) {
+    val saved by vm.ai.userStatusProfile.collectAsStateWithLifecycle()
+    val useInAi by vm.ai.useProfileInAi.collectAsStateWithLifecycle()
+    val config by vm.ai.config.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val suggestions by vm.keywordSuggestions.collectAsStateWithLifecycle()
+    var text by remember(saved) { mutableStateOf(saved) }
+    fun edit(value: String) {
+        text = value.take(300)
+        vm.keywordSuggestions.value = null
+    }
+
+    Panel {
+        Text("我的当前状态 · 自动生成关键词", style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StatusKeywordPresets.presets.forEach { preset ->
+                FilterChip(selected = text == preset.description, enabled = !busy,
+                    onClick = { edit(preset.description) }, label = { Text(preset.label) })
+            }
+        }
+        OutlinedTextField(text, ::edit, Modifier.fillMaxWidth(), enabled = !busy, minLines = 2, maxLines = 5,
+            label = { Text("工作、学习与生活环境") }, supportingText = { Text("${text.length} / 300") })
+        Toggle("同步给 AI 作为判断背景", useInAi, enabled = !busy) {
+            vm.ai.saveUserProfile(saved, it)
+        }
+        Caption(if (config.enabled) "生成时将保存并发送状态给模型，可能计费。上方开关仅控制消息分析时是否附带状态。"
+            else "AI 已关闭，生成时保存状态并使用本地模板。请勿填写敏感信息。")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(enabled = !busy, onClick = { vm.generateKeywords(text) }) { Text("自动生成关键词") }
+            TextButton(enabled = !busy && text != saved, onClick = {
+                vm.ai.saveUserProfile(text, useInAi)
+                vm.notice("状态已保存")
+            }) { Text("保存状态") }
+        }
+        suggestions?.let { result ->
+            var chosen by remember(result) { mutableStateOf(result.groups.flatMap { it.keywords }.toSet()) }
+            HorizontalDivider()
+            Caption(listOfNotNull(if (result.fromAi) "AI 生成" else "本地模板", result.note,
+                "已选 ${chosen.size} 项").joinToString(" · "))
+            result.groups.forEach { group ->
+                Text(group.category, style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    group.keywords.forEach { word ->
+                        val active = word in chosen
+                        FilterChip(selected = active, enabled = !busy, onClick = {
+                            chosen = if (active) chosen - word else chosen + word
+                        }, label = { Text(word) })
+                    }
+                }
+            }
+            val enabled = chosen.isNotEmpty() && !busy
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilledTonalButton(enabled = enabled, onClick = {
+                    vm.applyGeneratedKeywords(chosen.toList(), replace = false)
+                }) { Text("追加到关键词") }
+                OutlinedButton(enabled = enabled, onClick = {
+                    vm.applyGeneratedKeywords(chosen.toList(), replace = true)
+                }) { Text("替换当前关键词") }
+                TextButton(onClick = { vm.keywordSuggestions.value = null }) { Text("收起") }
+            }
+        }
+    }
 }
 
 @Composable

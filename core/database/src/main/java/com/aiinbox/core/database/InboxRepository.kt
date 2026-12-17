@@ -5,6 +5,22 @@ import androidx.room.withTransaction
 import com.aiinbox.core.contract.*
 import com.aiinbox.core.contract.ListenerEventType.*
 
+data class TodayDashboardStats(
+    val todayTotal: Long = 0,
+    val todayP0: Long = 0,
+    val todayP1: Long = 0,
+    val todayP2: Long = 0,
+    val todayP3: Long = 0,
+    val todayOther: Long = 0,
+    val todaySkipped: Long = 0,
+    val todayWeChat: Long = 0,
+    val todayWeCom: Long = 0,
+    val todayQq: Long = 0,
+    val todayQqMail: Long = 0,
+    val todayGmail: Long = 0,
+    val lastReceivedAtMillis: Long? = null
+)
+
 /** Source-scoped counts from AnalysisDao. Incomplete messages can also have a priority. */
 data class PriorityCounts(
     val allCount: Long = 0,
@@ -37,6 +53,14 @@ class InboxRepository(
 
     suspend fun ensureDefaultKeywordsSeeded() =
         insertKeywords(DefaultCampusKeywords.words.map { KeywordRuleEntity(keyword = it) })
+
+    suspend fun applyKeywords(selected: List<String>, replace: Boolean) = db.withTransaction {
+        val words = selected.map(String::trim).filter(String::isNotEmpty).distinctBy { it.lowercase() }
+        if (words.isEmpty()) return@withTransaction
+        if (replace) clearKeywords()
+        val existing = keywordRules().mapTo(mutableSetOf()) { it.keyword.lowercase() }
+        insertKeywords(words.filterNot { it.lowercase() in existing }.map { KeywordRuleEntity(keyword = it) })
+    }
 
     suspend fun resetDefaultKeywords() = db.withTransaction {
         clearKeywords()

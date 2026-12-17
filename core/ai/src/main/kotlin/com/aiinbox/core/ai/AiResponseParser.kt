@@ -24,6 +24,28 @@ object AiResponseParser {
         throw AiException(AiError.INVALID_RESPONSE)
     }
 
+    fun parseKeywordGroups(content: String): List<KeywordSuggestionGroup> = try {
+        fun JsonElement?.text() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+            ?.takeIf { it.length in 1..20 && it.none(Char::isISOControl) }
+        val groups = linkedMapOf<String, MutableList<String>>()
+        val seen = mutableSetOf<String>()
+        for (element in extract(content).getValue("groups").jsonArray) {
+            val group = element as? JsonObject ?: continue
+            val category = group["category"].text() ?: continue
+            if (groups.size >= 4 && category !in groups) continue
+            for (entry in group["keywords"] as? JsonArray ?: continue) {
+                val word = entry.text() ?: continue
+                if (seen.add(word.lowercase())) groups.getOrPut(category) { mutableListOf() }.add(word)
+                if (seen.size == 24) break
+            }
+            if (seen.size == 24) break
+        }
+        require(groups.isNotEmpty())
+        groups.map { (category, words) -> KeywordSuggestionGroup(category, words) }
+    } catch (_: Exception) {
+        throw AiException(AiError.INVALID_RESPONSE)
+    }
+
     fun parse(content: String, body: String): AiAnalysisResult = try {
         val obj = extract(content.trim().removePrefix("```json").removeSuffix("```"))
         fun string(name: String) = obj[name]?.jsonPrimitive?.takeIf { it.isString }

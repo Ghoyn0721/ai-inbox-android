@@ -2,6 +2,9 @@ package com.aiinbox.assistant
 
 import android.app.Application
 import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import java.time.ZoneId
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aiinbox.core.ai.OpenAiCompatibleAnalyzer
@@ -50,6 +53,7 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
     val events = repo.observeEvents().stateIn(viewModelScope, started, emptyList())
     val priorityFilter = MutableStateFlow(PriorityFilter.ALL)
     val sourceFilter = MutableStateFlow(SourceFilter.ALL)
+    val focusMode = MutableStateFlow(true)
     val groupByPriority = MutableStateFlow(false)
     val priorityCounts = sourceFilter.flatMapLatest { repo.observePriorityCounts(it.source) }
         .stateIn(viewModelScope, started, PriorityCounts())
@@ -72,12 +76,15 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
     val chats = repo.observeChatRules().stateIn(viewModelScope, started, emptyList())
     val keywords = repo.observeKeywordRules().stateIn(viewModelScope, started, emptyList())
     val recent = repo.observeRecentConversations().stateIn(viewModelScope, started, emptyList())
-    val usage = flow {
+    private val today = flow {
         while (true) {
-            emit(LocalDate.now().toString())
+            emit(LocalDate.now().atStartOfDay(ZoneId.systemDefault()))
             delay(60_000)
         }
-    }.distinctUntilChanged().flatMapLatest { repo.observeUsageStats(it) }
+    }.distinctUntilChanged()
+    val todayDashboard = today.flatMapLatest { repo.observeTodayDashboard(it.toInstant().toEpochMilli()) }
+        .stateIn(viewModelScope, started, TodayDashboardStats())
+    val usage = today.flatMapLatest { repo.observeUsageStats(it.toLocalDate().toString()) }
         .stateIn(viewModelScope, started, AiUsageStats())
 
     fun reanalyze(id: Long) = runAction {
@@ -103,6 +110,34 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun removeKeyword(id: Long) = runAction { repo.deleteKeywordRule(id) }
     fun resetKeywords() = runAction { repo.resetDefaultKeywords() }
+
+    val keywordSuggestions = MutableStateFlow<KeywordGenerationResult?>(null)
+
+    fun generateKeywords(profileText: String) = runAction {
+        ai.saveUserProfile(profileText, ai.useProfileInAi.value)
+        val profile = ai.userStatusProfile.value
+        val config = ai.config.value
+        keywordSuggestions.value = null
+        keywordSuggestions.value = withContext(Dispatchers.IO) {
+            fun offline(note: String) = StatusKeywordPresets.generateOffline(profile).copy(note = note)
+            if (!config.enabled) return@withContext offline("AI 未启用")
+            if (profile.isBlank()) return@withContext offline("未填写状态")
+            val key = container.vault.getApiKey(config.baseUrl)
+                ?: return@withContext offline("未配置有效密钥")
+            try {
+                container.analyzer.generateKeywords(config, key, profile)
+            } catch (_: AiException) {
+                offline("AI 生成失败，已切换到本地")
+            }
+        }
+    }
+
+    fun applyGeneratedKeywords(selected: List<String>, replace: Boolean) = runAction {
+        if (selected.none { it.isNotBlank() }) return@runAction
+        repo.applyKeywords(selected, replace)
+        keywordSuggestions.value = null
+        notice(if (replace) "已替换关键词" else "已追加关键词，重复项已跳过")
+    }
 
     fun cleanup(days: Int? = null) = runAction {
         if (days != null) ai.setRetention(days)
@@ -182,18 +217,63 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun updateRingtone(priority: PriorityLevel, uri: Uri?) = runAction {
+        val notifier = container.notifier
+        val default = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val value = if (uri == default) null else uri?.toString().orEmpty()
+        val title = withContext(Dispatchers.IO) { notifier.resolveRingtoneTitle(uri) }
+        val old = ai.alertSounds.value
+        if (value == old.uri(priority)) return@runAction
+        val version = old.version(priority) + 1
+        val next = when (priority) {
+            PriorityLevel.P0 -> old.copy(p0Uri = value, p0Title = title, p0ChannelVersion = version)
+            PriorityLevel.P1 -> old.copy(p1Uri = value, p1Title = title, p1ChannelVersion = version)
+            else -> return@runAction
+        }
+        updateChannels(old, next, ai.config.value.alertVibrate)
+        notice("$priority 已切换为$title")
+    }
+
+    fun updateAlertVibrate(enabled: Boolean) = runAction {
+        if (enabled == ai.config.value.alertVibrate) return@runAction
+        val old = ai.alertSounds.value
+        updateChannels(old, old.copy(p0ChannelVersion = old.p0ChannelVersion + 1,
+            p1ChannelVersion = old.p1ChannelVersion + 1), enabled)
+        notice("两个提醒渠道的震动设置已更新")
+    }
+
+    private suspend fun updateChannels(old: AlertSoundSettings, next: AlertSoundSettings, vibrate: Boolean) =
+        withContext(Dispatchers.IO) {
+            synchronized(container.notifier) {
+                for (level in listOf(PriorityLevel.P0, PriorityLevel.P1)) {
+                    if (next.version(level) != old.version(level)) {
+                        container.notifier.recreateChannel(level, old.version(level), next.version(level),
+                            next.uri(level), vibrate)
+                    }
+                }
+                ai.saveSounds(next, vibrate)
+            }
+        }
+
+    fun previewRingtone(priority: PriorityLevel) {
+        val value = ai.alertSounds.value.uri(priority)
+        if (!container.notifier.previewRingtone(value)) {
+            notice(if (value == "") "$priority 已设为静音" else "无法试听，请重新选择铃声或检查通知音量")
+        }
+    }
+
     fun testPopup(priority: PriorityLevel) = runAction {
         if (!NotificationAccessHelper.isPostNotificationsGranted(getApplication())) {
-            notice("请先在「状态」授权发送通知")
+            notice("请先开启允许通知权限")
             return@runAction
         }
-        val sent = container.notifier.sendTestAlert(priority, ai.config.value.alertVibrate)
+        val sent = container.notifier.sendTestAlert(priority, ai.config.value.alertVibrate, ai.alertSounds.value)
         notice(if (sent) "已提交 $priority 测试通知，请核对横幅、提示音和震动"
-            else "请开启应用通知和 $priority 通知渠道，可点「$priority 系统横幅/铃声设置」检查")
+            else "请开启应用通知和 $priority 通知渠道，可点「系统渠道设置」检查")
     }
 
     fun openChannel(channelId: String) = runAction {
-        container.notifier.ensureChannels(ai.config.value.alertVibrate)
+        container.notifier.ensureChannels(ai.config.value.alertVibrate, ai.alertSounds.value)
         if (!NotificationAccessHelper.channelSettings(getApplication(), channelId)) {
             notice("无法打开渠道设置，请在系统应用信息中检查通知")
         }
@@ -216,6 +296,8 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         priorityFilter.value = PriorityFilter.ALL
         sourceFilter.value = SourceFilter.ALL
         groupByPriority.value = false
+        focusMode.value = true
+        keywordSuggestions.value = null
         notice("数据与密钥已清空，已恢复默认设置")
     }
 

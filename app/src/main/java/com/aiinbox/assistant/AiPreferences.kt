@@ -5,6 +5,18 @@ import com.aiinbox.core.contract.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+data class AlertSoundSettings(
+    val p0Uri: String? = null,
+    val p0Title: String = "系统默认提示音",
+    val p0ChannelVersion: Int = 2,
+    val p1Uri: String? = null,
+    val p1Title: String = "系统默认提示音",
+    val p1ChannelVersion: Int = 1
+) {
+    fun uri(level: PriorityLevel) = if (level == PriorityLevel.P0) p0Uri else p1Uri
+    fun version(level: PriorityLevel) = if (level == PriorityLevel.P0) p0ChannelVersion else p1ChannelVersion
+}
+
 class AiPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("ai_settings", Context.MODE_PRIVATE)
     private val defaults = AiConfig()
@@ -30,6 +42,36 @@ class AiPreferences(context: Context) {
     val config = configState.asStateFlow()
     val policy = policyState.asStateFlow()
     val retentionDays = retentionState.asStateFlow()
+
+    private val soundState = MutableStateFlow(AlertSoundSettings(
+        prefs.getString("p0RingtoneUri", null),
+        prefs.getString("p0RingtoneTitle", null) ?: "系统默认提示音",
+        prefs.getInt("p0RingtoneVersion", 2),
+        prefs.getString("p1RingtoneUri", null),
+        prefs.getString("p1RingtoneTitle", null) ?: "系统默认提示音",
+        prefs.getInt("p1RingtoneVersion", 1)
+    ))
+    private val profileState = MutableStateFlow(prefs.getString("userStatusProfile", "").orEmpty())
+    private val useProfileState = MutableStateFlow(prefs.getBoolean("useProfileInAi", true))
+    val alertSounds = soundState.asStateFlow()
+    val userStatusProfile = profileState.asStateFlow()
+    val useProfileInAi = useProfileState.asStateFlow()
+
+    fun saveUserProfile(text: String, useInAi: Boolean) {
+        val profile = text.trim().take(300)
+        prefs.edit().putString("userStatusProfile", profile).putBoolean("useProfileInAi", useInAi).apply()
+        useProfileState.value = useInAi
+        profileState.value = profile
+    }
+
+    fun saveSounds(value: AlertSoundSettings, vibrate: Boolean) {
+        prefs.edit().putString("p0RingtoneUri", value.p0Uri).putString("p0RingtoneTitle", value.p0Title)
+            .putInt("p0RingtoneVersion", value.p0ChannelVersion)
+            .putString("p1RingtoneUri", value.p1Uri).putString("p1RingtoneTitle", value.p1Title)
+            .putInt("p1RingtoneVersion", value.p1ChannelVersion).putBoolean("alertVibrate", vibrate).apply()
+        soundState.value = value
+        configState.value = configState.value.copy(alertVibrate = vibrate)
+    }
 
     var keywordsSeeded: Boolean
         get() = prefs.getBoolean("seeded", false)
@@ -64,6 +106,9 @@ class AiPreferences(context: Context) {
 
     fun reset() {
         prefs.edit().clear().apply()
+        profileState.value = ""
+        useProfileState.value = true
+        soundState.value = AlertSoundSettings()
         configState.value = defaults
         retentionState.value = 30
         policyState.value = AiOutboundPolicy.ALL_EXCEPT_BLACKLIST

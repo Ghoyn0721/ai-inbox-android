@@ -3,6 +3,9 @@ package com.aiinbox.assistant
 import android.content.*
 import android.os.SystemClock
 import android.service.notification.*
+import com.aiinbox.assistant.analysis.LivePipelineState
+import com.aiinbox.assistant.analysis.LiveStage
+import com.aiinbox.core.contract.SourceType
 import com.aiinbox.assistant.notification.PriorityAlertNotifier
 import com.aiinbox.core.contract.ListenerEventType.*
 import com.aiinbox.core.contract.ParseOptions
@@ -95,7 +98,7 @@ class InboxNotificationListenerService : NotificationListenerService() {
     }
 
     private fun capture(sbn: StatusBarNotification): Boolean {
-        if (sbn.packageName == packageName && sbn.notification.channelId in PriorityAlertNotifier.ALERT_CHANNELS) return false
+        if (sbn.packageName == packageName && PriorityAlertNotifier.isAlertChannel(sbn.notification.channelId)) return false
         val settings = container.prefs.settings.value
         if (!settings.accepts(sbn.packageName, packageName)) return false
         return try {
@@ -103,8 +106,10 @@ class InboxNotificationListenerService : NotificationListenerService() {
             val options = ParseOptions(settings.ignoreOngoing, settings.ignoreGroupSummary,
                 packageName.takeIf { settings.captureSelfTest })
             runtime.event()
+            val source = SourceType.fromPackageName(snapshot.packageName, packageName).name
             container.submit {
                 ingestSnapshot(snapshot, options).insertedMessageIds.forEach { id ->
+                    LivePipelineState.show(LiveStage.CAPTURING, source, "新消息已入库")
                     container.submit { container.coordinator.reanalyzeMessage(id, forceBypassCache = false) }
                 }
             }

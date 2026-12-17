@@ -34,8 +34,21 @@ class AlertPolicyTest {
     }
 
     @Test fun alertChannelsExcludeLocalCaptureTest() {
-        val channels = PriorityAlertNotifier.ALERT_CHANNELS
-        assertTrue(channels.containsAll(listOf("p0_urgent_popup_v2", "p1_important_popup_v1", "p0_urgent_alerts")))
-        assertFalse("self_test_channel" in channels)
+        for (id in listOf("p0_urgent_popup_v2", "p1_important_popup_v1", "p0_urgent_alerts")) {
+            assertTrue(PriorityAlertNotifier.isAlertChannel(id))
+        }
+        assertFalse(PriorityAlertNotifier.isAlertChannel("self_test_channel"))
+    }
+
+    @Test fun everyAlertVersionIsGuarded() {
+        assertEquals("p0_urgent_popup_v3", PriorityAlertNotifier.channelId(PriorityLevel.P0, 3))
+        assertEquals("p1_important_popup_v17", PriorityAlertNotifier.channelId(PriorityLevel.P1, 17))
+        for (level in listOf(PriorityLevel.P0, PriorityLevel.P1)) {
+            for (version in 1..100) {
+                assertTrue(PriorityAlertNotifier.isAlertChannel(PriorityAlertNotifier.channelId(level, version)))
+            }
+        }
+        assertFalse(PriorityAlertNotifier.isAlertChannel(null))
+        assertFalse(PriorityAlertNotifier.isAlertChannel("other_p0_urgent_popup_v3"))
     }
 }

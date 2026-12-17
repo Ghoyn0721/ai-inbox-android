@@ -1,6 +1,15 @@
 package com.aiinbox.assistant
 
+import android.Manifest
+import android.app.Activity
 import android.content.ClipboardManager
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -79,18 +88,15 @@ internal fun SettingsScreen(vm: UiViewModel) {
             Caption("开关即时保存。仅 AI 分析或缓存命中时自动提醒，测试无需启用 AI。")
             Toggle("P0 紧急弹窗与提示音", saved.notifyOnP0, enabled = !busy) { vm.ai.save(saved.copy(notifyOnP0 = it)) }
             Toggle("P1 重要消息弹窗与提示音", saved.notifyOnP1, enabled = !busy) { vm.ai.save(saved.copy(notifyOnP1 = it)) }
-            Toggle("提醒震动反馈", saved.alertVibrate, enabled = !busy) { vm.ai.save(saved.copy(alertVibrate = it)) }
-            Caption("震动开关设定渠道初始值。渠道创建后，请在下方系统设置中分别调整震动。")
+            Toggle("提醒震动反馈", saved.alertVibrate, enabled = !busy, change = vm::updateAlertVibrate)
+            NotificationPermission(vm)
+            Caption("更换铃声会重建对应渠道，切换震动会重建两个渠道。请重新检查系统横幅设置。")
+            val sounds by vm.ai.alertSounds.collectAsStateWithLifecycle()
             for (level in listOf(PriorityLevel.P0, PriorityLevel.P1)) {
-                val channel = if (level == PriorityLevel.P0) PriorityAlertNotifier.CHANNEL_P0 else PriorityAlertNotifier.CHANNEL_P1
-                FilledTonalButton(onClick = { vm.testPopup(level) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text("测试 $level 弹窗音效")
-                }
-                OutlinedButton(onClick = { vm.openChannel(channel) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text("$level 系统横幅/铃声设置")
-                }
+                HorizontalDivider()
+                RingtoneControls(vm, level, sounds, busy)
             }
-            Caption("OPPO ColorOS、MIUI 等系统如未弹出悬浮横幅，请点上方设置开启「横幅通知」与铃声。")
+            Caption("若 ColorOS、MIUI 等系统未弹出横幅，请在系统渠道设置中开启横幅通知。")
         }
         Panel {
             Text("模型服务", style = MaterialTheme.typography.titleMedium)
@@ -172,6 +178,62 @@ internal fun SettingsScreen(vm: UiViewModel) {
             vm.clear()
         }) { Text("确认清空") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
+}
+
+@Composable
+private fun NotificationPermission(vm: UiViewModel) {
+    val permissions by vm.permissions.collectAsStateWithLifecycle()
+    if (Build.VERSION.SDK_INT < 33 || permissions.post) return
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.refresh()
+        if (!granted) vm.notice("通知权限未开启，可在系统应用信息中允许通知")
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text("未允许发送通知，重要消息和测试弹窗将无法显示。")
+            Button(onClick = { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                Text("开启允许通知权限")
+            }
+        }
+    }
+}
+
+@Composable
+private fun RingtoneControls(vm: UiViewModel, level: PriorityLevel, sounds: AlertSoundSettings, busy: Boolean) {
+    val p0 = level == PriorityLevel.P0
+    val label = if (p0) "P0 紧急" else "P1 重要"
+    val channel = PriorityAlertNotifier.channelId(level, sounds.version(level))
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            // The system picker returns a null URI for an explicit silent selection.
+            val uri = IntentCompat.getParcelableExtra(data, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            vm.updateRingtone(level, uri)
+        }
+    }
+    Text("$label · " + if (p0) sounds.p0Title else sounds.p1Title, style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(enabled = !busy, onClick = {
+            val existing = when (val value = sounds.uri(level)) {
+                null -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                "" -> null
+                else -> Uri.parse(value)
+            }
+            val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, label)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existing)
+            runCatching { picker.launch(intent) }
+                .onFailure { vm.notice("无法打开系统铃声选择器，请检查系统渠道设置") }
+        }) { Text("选择系统铃声") }
+        OutlinedButton(enabled = !busy, onClick = { vm.previewRingtone(level) }) { Text("试听") }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled = !busy, onClick = { vm.testPopup(level) }) { Text("测试弹窗") }
+        TextButton(enabled = !busy, onClick = { vm.openChannel(channel) }) { Text("系统渠道设置") }
+    }
 }
 
 @Composable

@@ -22,6 +22,23 @@ private const val USAGE = """SELECT
 
 @Dao
 interface AnalysisDao {
+    @Query("""SELECT COUNT(*) AS todayTotal,
+        COUNT(CASE WHEN a.priority = 'P0' THEN 1 END) AS todayP0,
+        COUNT(CASE WHEN a.priority = 'P1' THEN 1 END) AS todayP1,
+        COUNT(CASE WHEN a.priority = 'P2' THEN 1 END) AS todayP2,
+        COUNT(CASE WHEN a.priority = 'P3' THEN 1 END) AS todayP3,
+        COUNT(CASE WHEN a.priority IS NULL THEN 1 END) AS todayOther,
+        COUNT(CASE WHEN a.status = 'SKIPPED' THEN 1 END) AS todaySkipped,
+        COUNT(CASE WHEN m.sourceType = 'WECHAT' THEN 1 END) AS todayWeChat,
+        COUNT(CASE WHEN m.sourceType = 'WECOM' THEN 1 END) AS todayWeCom,
+        COUNT(CASE WHEN m.sourceType = 'QQ' THEN 1 END) AS todayQq,
+        COUNT(CASE WHEN m.sourceType = 'QQ_MAIL' THEN 1 END) AS todayQqMail,
+        COUNT(CASE WHEN m.sourceType = 'GMAIL' THEN 1 END) AS todayGmail,
+        MAX(m.receivedAtMillis) AS lastReceivedAtMillis
+        FROM captured_messages AS m LEFT JOIN message_analyses AS a ON m.id = a.messageId
+        WHERE m.receivedAtMillis >= :todayStartMillis""")
+    fun observeTodayDashboard(todayStartMillis: Long): Flow<TodayDashboardStats>
+
     @Query("""SELECT COUNT(*) AS allCount,
         COUNT(CASE WHEN a.priority = 'P0' THEN 1 END) AS p0Count,
         COUNT(CASE WHEN a.priority = 'P1' THEN 1 END) AS p1Count,

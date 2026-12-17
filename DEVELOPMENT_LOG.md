@@ -1,5 +1,14 @@
 # 开发日志
 
+## 2026-12-17（Phase 2 可视化、自动关键词与应用内铃声 · 0.2.3-phase2，versionCode 5）
+
+- **解决国产系统渠道铃声入口不可用问题**：在 `SettingsScreen` 新增内联通知权限引导（Android 13+），为 P0 与 P1 分别接入官方 `RingtoneManager.ACTION_RINGTONE_PICKER` 应用内铃声选择与 2.5 秒防循环试听；更换铃声或震动后自动创建新版本渠道（`p0_urgent_popup_vN` / `p1_important_popup_vN`）并删除旧渠道，监听器防回环守卫升级为 `PriorityAlertNotifier.isAlertChannel(...)` 前缀匹配。
+- **按工作/学习状态自动生成关键词**：在 `:core:contract` 新增 `StatusKeywordPresets`（4 组快捷场景预设 + 6 类离线关键词模板），在 `:core:ai` 新增 `OpenAiCompatibleAnalyzer.generateKeywords`（结构化分类 JSON 生成）与 `userContext` 注入；在 `RulesScreen` 新增「我的当前状态 · 自动生成关键词」卡片（支持勾选预览、追加/替换及「同步给 AI 作为判断背景」独立开关）。
+- **方案 1 + 方案 2 融合可视化消息接收**：在 `AnalysisDao` 新增 `observeTodayDashboard` 当日统计查询（Room 仍为 `version = 2` 无表变更）；在 `Messages.kt` 落地呼吸监听状态胶囊、实时捕获/分析进度条（`LivePipelineState`）、三步漏斗（`今日收到 › 已滤除噪音% › 待你关注`）+ 四色堆叠降噪比例条 + 可点选来源迷你条，以及默认开启的「聚焦重点」视图（P0/P1 置顶，P2/P3/其他自动折叠到底部抽屉）。
+- **主机验证**：离线复编 `BUILD SUCCESSFUL in 1m 43s`（退出码 `0`，**0 Kotlin 编译警告**），单元测试 **49/49 通过**；Debug APK `10,071,914` 字节，SHA-256 `c67a44c2129c795a3e8585fcb82968fbc7d4f2f53bed23f764b512e1548d2ba8`，权限集合无新增。真机铃声选择、动态渠道横幅及可视化交互留待真机实测。
+
+---
+
 ## 2026-12-17（Phase 2 体验升级 · 0.2.1 / 0.2.2-phase2）
 
 ### 1. 真机反馈与迭代修复（0.2.1-phase2）

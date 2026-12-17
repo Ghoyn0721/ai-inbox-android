@@ -42,7 +42,21 @@ class AnalysisCoordinator(
     }
 
     suspend fun clearAll() = gate.withLock {
-        prefs.reset()
+        synchronized(notifier) {
+            val old = prefs.alertSounds.value
+            val changed = old != AlertSoundSettings() || !prefs.config.value.alertVibrate
+            prefs.reset()
+            if (changed) {
+                // Android can restore deleted channel settings when an ID is reused.
+                val fresh = AlertSoundSettings(p0ChannelVersion = old.p0ChannelVersion + 1,
+                    p1ChannelVersion = old.p1ChannelVersion + 1)
+                prefs.saveSounds(fresh, true)
+                for (level in listOf(PriorityLevel.P0, PriorityLevel.P1)) {
+                    runCatching { notifier.recreateChannel(level, old.version(level), fresh.version(level), null, true) }
+                }
+            }
+        }
+        LivePipelineState.dismiss()
         vault.clearApiKey()
         repo.clearAll()
         prefs.keywordsSeeded = true
@@ -70,6 +84,7 @@ class AnalysisCoordinator(
 
     private suspend fun analyze(item: MessageWithAnalysis, force: Boolean) {
         val message = item.message.normalized()
+        LivePipelineState.show(LiveStage.ANALYZING, message.sourceType.name, "判断优先级")
         val fingerprint = item.message.dedupeFingerprint
         val id = item.message.id
         val now = System.currentTimeMillis()
@@ -78,6 +93,7 @@ class AnalysisCoordinator(
         val decision = MessageFilterEngine.evaluate(message, repo.filterContext(prefs.policy.value))
         if (!decision.sendToAi) {
             repo.upsertAnalysis(base.copy(status = SKIPPED.name, reason = decision.skipReason))
+            LivePipelineState.show(LiveStage.DONE, message.sourceType.name, "已跳过")
             repo.recordEvent(AI_SKIPPED, "已跳过分析", detail = decision.skipReason)
             return
         }
@@ -104,7 +120,8 @@ class AnalysisCoordinator(
         var error: String? = null
         val remote = if (blocked == null && key != null) {
             try {
-                analyzer.analyze(config, key, AiAnalysisRequest(message, decision.matchedKeywords))
+                analyzer.analyze(config, key, AiAnalysisRequest(message, decision.matchedKeywords,
+                    userProfile = prefs.userStatusProfile.value.takeIf { prefs.useProfileInAi.value && it.isNotBlank() }))
             } catch (e: AiException) {
                 error = e.error.name
                 repo.recordEvent(AI_ERROR, "AI 请求失败", detail = error)
@@ -135,6 +152,8 @@ class AnalysisCoordinator(
             status = entity.status, called = called, error = error, promptTokens = entity.promptTokens,
             completionTokens = entity.completionTokens, estimatedCostUsd = entity.estimatedCostUsd))
         repo.upsertAnalysis(entity)
+        val verdict = entity.priority ?: if (entity.status == FAILED.name) "分析失败" else "已跳过"
+        LivePipelineState.show(LiveStage.DONE, item.message.sourceType, verdict)
         when (entity.status) {
             ANALYZED.name -> repo.recordEvent(AI_ANALYZED, "AI 分析完成", detail = entity.priority)
             CACHE_HIT.name -> repo.recordEvent(AI_CACHE_HIT, "复用最近分析")
@@ -145,7 +164,12 @@ class AnalysisCoordinator(
         val event = entity.alertEvent(config) ?: return
         val now = System.currentTimeMillis()
         if (repo.hasRecentAlertForFingerprint(entity.contentFingerprint, now - 1_800_000L)) return
-        if (runCatching { notifier.send(item.copy(analysis = entity), config.alertVibrate) }.getOrDefault(false)) {
+        val sent = runCatching {
+            synchronized(notifier) {
+                notifier.send(item.copy(analysis = entity), prefs.config.value.alertVibrate, prefs.alertSounds.value)
+            }
+        }.getOrDefault(false)
+        if (sent) {
             repo.markAlertNotified(entity.messageId, now)
             repo.recordEvent(event, "已发送 ${entity.priority} 提醒")
         } else repo.recordEvent(ERROR, "无法发送 ${entity.priority} 提醒，请检查通知权限与渠道")

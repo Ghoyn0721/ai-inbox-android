@@ -26,7 +26,19 @@ data class AiConfig(
     val alertVibrate: Boolean = true
 )
 
-data class AiAnalysisRequest(val message: NormalizedMessage, val matchedKeywords: List<String> = emptyList())
+data class AiAnalysisRequest(
+    val message: NormalizedMessage,
+    val matchedKeywords: List<String> = emptyList(),
+    val userProfile: String? = null
+)
+
+data class KeywordSuggestionGroup(val category: String, val keywords: List<String>)
+
+data class KeywordGenerationResult(
+    val groups: List<KeywordSuggestionGroup>,
+    val fromAi: Boolean,
+    val note: String? = null
+)
 
 data class AiAnalysisResult(
     val priority: PriorityLevel,
@@ -51,6 +63,7 @@ class AiException(val error: AiError) : Exception(error.name)
 data class AiConnectionTestResult(val success: Boolean, val message: String)
 
 interface AiAnalyzer {
+    suspend fun generateKeywords(config: AiConfig, apiKey: String, statusProfile: String): KeywordGenerationResult
     suspend fun analyze(config: AiConfig, apiKey: String, request: AiAnalysisRequest): AiAnalysisResult
     suspend fun testConnection(config: AiConfig, apiKey: String): AiConnectionTestResult
 }

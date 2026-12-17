@@ -102,6 +102,49 @@ class OpenAiCompatibleAnalyzerTest {
         }
     }
 
+    private fun lastUserData(): JsonObject {
+        val payload = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val content = payload.getValue("messages").jsonArray.last().jsonObject.getValue("content")
+        return Json.parseToJsonElement(content.jsonPrimitive.content).jsonObject
+    }
+
+    @Test fun optionalContextIsTrimmedAndBounded() {
+        for (profile in listOf(null, "   ", "  实习 ", "研究".repeat(160))) {
+            reply(json)
+            runBlocking { analyzer.analyze(config, secret, AiAnalysisRequest(message, userProfile = profile)) }
+            val data = lastUserData()
+            if (profile.isNullOrBlank()) assertFalse("userContext" in data)
+            else assertEquals(profile.trim().take(300), data.getValue("userContext").jsonPrimitive.content)
+        }
+    }
+
+    private fun generate() = runBlocking { analyzer.generateKeywords(config, secret, "  大三实习 ") }
+
+    @Test fun keywordRequestContainsOnlyProfile() {
+        reply("""{"groups":[{"category":"求职","keywords":["面试","笔试"]}]}""")
+        val result = generate()
+        assertTrue(result.fromAi)
+        assertEquals(listOf(KeywordSuggestionGroup("求职", listOf("面试", "笔试"))), result.groups)
+        assertEquals(buildJsonObject { put("statusProfile", "大三实习") }, lastUserData())
+    }
+
+    @Test fun fencedKeywordsRemoveDuplicatesAndInvalidPhrases() {
+        reply("```json\n" + """{"groups":[{"category":" 课程 ","keywords":[" DDL ","",10,"考试"]},
+            {"category":"科研","keywords":["ddl","${"长".repeat(50)}","组会"]}]}""" + "\n```")
+        val groups = generate().groups
+        assertEquals("课程", groups.first().category)
+        assertEquals(listOf("DDL", "考试", "组会"), groups.flatMap { it.keywords })
+    }
+
+    @Test fun emptyMalformedAndSecretKeywordResponsesFailClosed() {
+        for (content in listOf("", "{bad}", "{}", """{"groups":[]}""",
+            """{"groups":[{"category":"课","keywords":[" "]}]}""",
+            """{"groups":[{"category":"课","keywords":["面试","$secret"]}]}""")) {
+            reply(content)
+            assertEquals(AiError.INVALID_RESPONSE, assertThrows(AiException::class.java) { generate() }.error)
+        }
+    }
+
     @Test fun connectionProbe() {
         reply("OK")
         assertTrue(runBlocking { analyzer.testConnection(config, secret) }.success)
