@@ -19,10 +19,10 @@ private enum class Confirmation(val title: String, val warning: String) {
 }
 
 @Composable
-internal fun Toggle(name: String, checked: Boolean, change: (Boolean) -> Unit) {
+internal fun Toggle(name: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f))
-        Switch(checked, onCheckedChange = change)
+        Switch(checked, onCheckedChange = change, enabled = enabled)
     }
 }
 
@@ -42,7 +42,7 @@ internal fun Status(vm: UiViewModel, p: Permissions, runtime: RuntimeSnapshot) {
     var confirmation by remember { mutableStateOf<Confirmation?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         vm.refresh()
-        if (granted && selfTest) vm.test() else if (!granted) vm.notice("未获得发送权限，无法发送自测或紧急提醒")
+        if (granted && selfTest) vm.test() else if (!granted) vm.notice("未获得发送权限，无法发送自测或重要提醒")
     }
     val connected = runtime.connectionStatus == ConnectionStatus.CONNECTED
     val helper = NotificationAccessHelper
@@ -108,7 +108,7 @@ internal fun Status(vm: UiViewModel, p: Permissions, runtime: RuntimeSnapshot) {
         item {
             Panel {
                 Text("通知发送权限 · " + if (p.post) "可用" else "未授权", style = MaterialTheme.typography.titleMedium)
-                Caption("用于 P0 推送及自测。自测前在「规则」中开启捕获，确认服务已连接。")
+                Caption("用于 P0、P1 提醒及自测。自测前在「规则」中开启捕获，确认服务已连接。")
                 if (Build.VERSION.SDK_INT >= 33 && !p.post) {
                     TextButton(onClick = { selfTest = false; launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
                         Text("授权发送通知")

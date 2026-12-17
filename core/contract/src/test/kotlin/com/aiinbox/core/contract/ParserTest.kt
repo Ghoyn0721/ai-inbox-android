@@ -20,11 +20,97 @@ class ParserTest {
         assertEquals(SourceType.QQ, SourceType.fromPackageName("com.tencent.mobileqq"))
         assertEquals(SourceType.WECHAT, parse(base).single().sourceType)
         assertEquals(SourceType.WECOM, parse(base.copy(packageName = "com.tencent.wework")).single().sourceType)
-        for (pkg in listOf("", "com.tencent.mm.other", "com.tencent.mobileqq", "com.aiinbox.assistant", "test.app")) {
+        for (pkg in listOf("", "com.tencent.mm.other", "com.tencent.mobileqq.other", "com.aiinbox.assistant", "test.app")) {
             assertEquals(ParseOutcome.Ignored("unsupported_package"), parser.parse(base.copy(packageName = pkg)))
         }
         assertEquals(SourceType.SELF_TEST, parse(base.copy(packageName = "test.app"),
             ParseOptions(selfTestPackage = "test.app")).single().sourceType)
+    }
+
+    @Test fun qqDirectAndTimGroup() {
+        val qq = base.copy(packageName = "com.tencent.mobileqq", title = "小林", text = "时间：10:00",
+            isGroupConversation = false)
+        with(parse(qq).single()) {
+            assertEquals(SourceType.QQ, sourceType)
+            assertEquals(ChatType.DIRECT, chatType)
+            assertEquals("小林", sender)
+            assertEquals("时间：10:00", body)
+        }
+        with(parse(qq.copy(packageName = "com.tencent.tim", conversationTitle = "班级群",
+            isGroupConversation = true, messages = listOf(RawMessagingItem("助教", "签到", 123)))).single()) {
+            assertEquals(SourceType.QQ, sourceType)
+            assertEquals("班级群", groupName)
+            assertEquals("助教", sender)
+            assertEquals("签到", body)
+        }
+    }
+
+    @Test fun qqFoldedAndMedia() {
+        val qq = base.copy(packageName = "com.tencent.minihd.qq")
+        val items = parse(qq.copy(textLines = listOf("[2条] 甲：收到", "[3条] https://example.org")))
+        assertEquals(SourceType.QQ, items.first().sourceType)
+        assertEquals("甲", items.first().sender)
+        assertEquals(2, items.first().foldedCount)
+        assertNull(items.last().sender)
+        for (notice in listOf("有2个联系人发来3条消息", "QQ收到5条新消息", "QQ收到2条消息")) {
+            val item = parse(qq.copy(text = notice)).single()
+            assertEquals(BODY_HIDDEN, item.captureStatus)
+            assertNull(item.body)
+        }
+        for (type in listOf("合并转发", "分享", "戳一戳", "图文消息")) {
+            val item = parse(qq.copy(text = "乙: [$type]", isGroupConversation = true)).single()
+            assertEquals("乙", item.sender)
+            assertEquals(MEDIA_PLACEHOLDER, item.captureStatus)
+        }
+    }
+
+    @Test fun qqMailCombinesSubjectAndSnippet() {
+        val mail = base.copy(packageName = "com.tencent.androidqqmail", title = "QQ邮箱", titleBig = " 教务处 ",
+            text = "考试安排", bigText = "时间：周五")
+        with(parse(mail).single()) {
+            assertEquals(SourceType.QQ_MAIL, sourceType)
+            assertEquals("教务处", sender)
+            assertEquals(ChatType.DIRECT, chatType)
+            assertEquals("考试安排\n时间：周五", body)
+            assertEquals(COMPLETE, captureStatus)
+        }
+    }
+
+    @Test fun gmailSingleAndInboxLines() {
+        val mail = base.copy(packageName = "com.google.android.gm", title = "学院", text = "通知",
+            bigText = "通知\n申请奖学金", textLines = listOf("甲: 主题", " ", "乙: 面试"))
+        with(parse(mail).single()) {
+            assertEquals(SourceType.GMAIL, sourceType)
+            assertEquals("学院", sender)
+            assertEquals("通知\n申请奖学金", body)
+        }
+        val inbox = mail.copy(title = "Gmail", subText = " 收件箱 ", bigText = "", isGroupSummary = true)
+        val items = parse(inbox, ParseOptions(ignoreGroupSummary = false))
+        assertEquals(listOf("甲: 主题", "乙: 面试"), items.map { it.body })
+        items.forEach {
+            assertEquals("email_inbox_line", it.parseNotes)
+            assertEquals("收件箱", it.conversationLabel)
+            assertEquals(ChatType.UNKNOWN, it.chatType)
+            assertNull(it.sender)
+        }
+    }
+
+    @Test fun hiddenEmailIsNeverSentToAi() {
+        val mail = base.copy(packageName = "com.tencent.androidqqmail", title = "收到3封新邮件", text = null)
+        val hidden = parse(mail).single()
+        assertNull(hidden.sender)
+        assertEquals(ContentKind.HIDDEN_OR_REDACTED, hidden.contentKind)
+        val redacted = parse(mail.copy(title = "敏感通知内容已隐藏", text = "预览")).single()
+        assertNull(redacted.body)
+        assertEquals(SENSITIVE_REDACTED, redacted.captureStatus)
+        for (notice in listOf("你收到了一封新邮件", "收到2封新邮件", "1 new message", "4 NEW MESSAGES")) {
+            val item = parse(base.copy(packageName = "com.google.android.gm", title = "新邮件", text = notice)).single()
+            assertEquals(BODY_HIDDEN, item.captureStatus)
+            assertEquals(ContentKind.HIDDEN_OR_REDACTED, item.contentKind)
+            assertNull(item.body)
+            assertNull(item.sender)
+            assertFalse(MessageFilterEngine.evaluate(item, FilterContext()).sendToAi)
+        }
     }
 
     @Test fun filtersAndSummaryPrecedence() {

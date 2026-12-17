@@ -5,6 +5,16 @@ import androidx.room.withTransaction
 import com.aiinbox.core.contract.*
 import com.aiinbox.core.contract.ListenerEventType.*
 
+/** Source-scoped counts from AnalysisDao. Incomplete messages can also have a priority. */
+data class PriorityCounts(
+    val allCount: Long = 0,
+    val p0Count: Long = 0,
+    val p1Count: Long = 0,
+    val p2Count: Long = 0,
+    val p3Count: Long = 0,
+    val pendingOrIncompleteCount: Long = 0
+)
+
 data class IngestSummary(val inserted: Int, val duplicates: Int, val ignoredReason: String? = null,
     val insertedMessageIds: List<Long> = emptyList())
 data class ExportSnapshot(

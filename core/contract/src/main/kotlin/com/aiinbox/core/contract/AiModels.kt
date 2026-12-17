@@ -21,7 +21,9 @@ data class AiConfig(
     val inputPricePerMillionUsd: Double = 1.0,
     val outputPricePerMillionUsd: Double = 2.0,
     val fallbackToLocalOnLimitOrError: Boolean = true,
-    val notifyOnP0: Boolean = true
+    val notifyOnP0: Boolean = true,
+    val notifyOnP1: Boolean = true,
+    val alertVibrate: Boolean = true
 )
 
 data class AiAnalysisRequest(val message: NormalizedMessage, val matchedKeywords: List<String> = emptyList())

@@ -26,7 +26,8 @@ class AppContainer(context: Context) {
     val ai = AiPreferences(context)
     val vault = ApiKeyVault(context)
     val analyzer = OpenAiCompatibleAnalyzer()
-    val coordinator = AnalysisCoordinator(repository, ai, vault, analyzer, PriorityAlertNotifier(context))
+    val notifier = PriorityAlertNotifier(context)
+    val coordinator = AnalysisCoordinator(repository, ai, vault, analyzer, notifier)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun submit(block: suspend InboxRepository.() -> Unit) = scope.launch {
@@ -46,12 +47,18 @@ data class ListenerSettings(
     val captureSelfTest: Boolean = false,
     val ignoreOngoing: Boolean = true,
     val ignoreGroupSummary: Boolean = true,
-    val includeRawExtrasInDiagnostics: Boolean = false
+    val includeRawExtrasInDiagnostics: Boolean = false,
+    val captureQq: Boolean = true,
+    val captureQqMail: Boolean = true,
+    val captureGmail: Boolean = true
 ) {
-    fun accepts(pkg: String, self: String) = when (pkg) {
-        SourceType.WECHAT.packageName -> captureWeChat
-        SourceType.WECOM.packageName -> captureWeCom
-        self -> captureSelfTest
+    fun accepts(pkg: String, self: String) = when (SourceType.fromPackageName(pkg, self)) {
+        SourceType.WECHAT -> captureWeChat
+        SourceType.WECOM -> captureWeCom
+        SourceType.QQ -> captureQq
+        SourceType.QQ_MAIL -> captureQqMail
+        SourceType.GMAIL -> captureGmail
+        SourceType.SELF_TEST -> captureSelfTest
         else -> false
     }
 }
@@ -61,13 +68,18 @@ class ListenerPreferences(context: Context) {
     private val current = MutableStateFlow(ListenerSettings(
         store.getBoolean("wechat", true), store.getBoolean("wecom", true),
         store.getBoolean("self", false), store.getBoolean("ongoing", true),
-        store.getBoolean("summary", true), store.getBoolean("preview", false)
+        store.getBoolean("summary", true), store.getBoolean("preview", false),
+        captureQq = store.getBoolean("qq", true),
+        captureQqMail = store.getBoolean("qq_mail", true),
+        captureGmail = store.getBoolean("gmail", true)
     ))
     val settings = current.asStateFlow()
 
     fun save(value: ListenerSettings) {
         current.value = value
         store.edit().putBoolean("wechat", value.captureWeChat).putBoolean("wecom", value.captureWeCom)
+            .putBoolean("qq", value.captureQq).putBoolean("qq_mail", value.captureQqMail)
+            .putBoolean("gmail", value.captureGmail)
             .putBoolean("self", value.captureSelfTest).putBoolean("ongoing", value.ignoreOngoing)
             .putBoolean("summary", value.ignoreGroupSummary)
             .putBoolean("preview", value.includeRawExtrasInDiagnostics).apply()

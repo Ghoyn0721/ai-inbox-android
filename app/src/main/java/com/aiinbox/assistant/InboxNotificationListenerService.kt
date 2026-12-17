@@ -95,7 +95,7 @@ class InboxNotificationListenerService : NotificationListenerService() {
     }
 
     private fun capture(sbn: StatusBarNotification): Boolean {
-        if (sbn.packageName == packageName && sbn.notification.channelId == PriorityAlertNotifier.CHANNEL_ID) return false
+        if (sbn.packageName == packageName && sbn.notification.channelId in PriorityAlertNotifier.ALERT_CHANNELS) return false
         val settings = container.prefs.settings.value
         if (!settings.accepts(sbn.packageName, packageName)) return false
         return try {

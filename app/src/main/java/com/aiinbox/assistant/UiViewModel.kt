@@ -12,10 +12,24 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 
-enum class Filter(val label: String, val source: String? = null, val priority: String? = null) {
-    ALL("全部"), URGENT("P0 紧急", priority = "P0"), IMPORTANT("P1 重要", priority = "P1"),
-    REFERENCE("P2 参考", priority = "P2"), WECHAT("微信", "WECHAT"), WECOM("企业微信", "WECOM"),
-    SELF("自测", "SELF_TEST"), INCOMPLETE("待分析/异常")
+enum class PriorityFilter(val priority: String? = null) {
+    ALL, P0("P0"), P1("P1"), P2("P2"), P3("P3"), PENDING;
+
+    fun count(counts: PriorityCounts) = when (this) {
+        ALL -> counts.allCount
+        P0 -> counts.p0Count
+        P1 -> counts.p1Count
+        P2 -> counts.p2Count
+        P3 -> counts.p3Count
+        PENDING -> counts.pendingOrIncompleteCount
+    }
+}
+
+enum class SourceFilter {
+    ALL, WECHAT, WECOM, QQ, QQ_MAIL, GMAIL, SELF_TEST;
+
+    val source get() = name.takeUnless { this == ALL }
+    val label get() = source?.let(::sourceName) ?: "全部来源"
 }
 
 sealed interface Feedback {
@@ -34,10 +48,16 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
     val settings = container.prefs.settings
     val stats = repo.observeStats().stateIn(viewModelScope, started, MessageStats())
     val events = repo.observeEvents().stateIn(viewModelScope, started, emptyList())
-    val filter = MutableStateFlow(Filter.ALL)
+    val priorityFilter = MutableStateFlow(PriorityFilter.ALL)
+    val sourceFilter = MutableStateFlow(SourceFilter.ALL)
+    val groupByPriority = MutableStateFlow(false)
+    val priorityCounts = sourceFilter.flatMapLatest { repo.observePriorityCounts(it.source) }
+        .stateIn(viewModelScope, started, PriorityCounts())
     val query = MutableStateFlow("")
-    val messages = combine(filter, query) { f, q -> f to q }.flatMapLatest { (f, q) ->
-        repo.observeMessagesWithAnalysis(f.source, f.priority, f == Filter.INCOMPLETE, q.trim().ifEmpty { null })
+    val messages = combine(priorityFilter, sourceFilter, query) { priority, source, text ->
+        Triple(priority, source, text.trim().ifEmpty { null })
+    }.flatMapLatest { (priority, source, text) ->
+        repo.observeMessagesWithAnalysis(source.source, priority.priority, priority == PriorityFilter.PENDING, text)
     }.stateIn(viewModelScope, started, emptyList())
     val busy = MutableStateFlow(false)
     val ai = container.ai
@@ -162,6 +182,23 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun testPopup(priority: PriorityLevel) = runAction {
+        if (!NotificationAccessHelper.isPostNotificationsGranted(getApplication())) {
+            notice("请先在「状态」授权发送通知")
+            return@runAction
+        }
+        val sent = container.notifier.sendTestAlert(priority, ai.config.value.alertVibrate)
+        notice(if (sent) "已提交 $priority 测试通知，请核对横幅、提示音和震动"
+            else "请开启应用通知和 $priority 通知渠道，可点「$priority 系统横幅/铃声设置」检查")
+    }
+
+    fun openChannel(channelId: String) = runAction {
+        container.notifier.ensureChannels(ai.config.value.alertVibrate)
+        if (!NotificationAccessHelper.channelSettings(getApplication(), channelId)) {
+            notice("无法打开渠道设置，请在系统应用信息中检查通知")
+        }
+    }
+
     fun test() = runAction {
         SelfTestNotificationHelper.post(getApplication())
         notice("已发送 5 次，请在消息页筛选自测")
@@ -176,7 +213,9 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         keyStatus.value = container.vault.maskedPreview()
         connection.value = null
         query.value = ""
-        filter.value = Filter.ALL
+        priorityFilter.value = PriorityFilter.ALL
+        sourceFilter.value = SourceFilter.ALL
+        groupByPriority.value = false
         notice("数据与密钥已清空，已恢复默认设置")
     }
 

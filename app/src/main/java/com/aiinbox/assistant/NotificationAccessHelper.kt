@@ -1,7 +1,6 @@
 package com.aiinbox.assistant
 
 import android.Manifest
-import android.app.NotificationManager
 import android.content.*
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -40,6 +39,17 @@ object NotificationAccessHelper {
             val target = intent.takeIf { it.resolveActivity(context.packageManager) != null } ?: fallback
             context.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.recoverCatching { context.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
+    fun channelSettings(context: Context, channelId: String): Boolean {
+        fun launch(action: String) = runCatching {
+            val intent = Intent(action).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            if (action == Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS) {
+                intent.putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+            }
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        return launch(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS) || launch(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
     }
 
     fun listener(context: Context) = open(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

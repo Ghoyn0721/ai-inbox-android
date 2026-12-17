@@ -1,5 +1,21 @@
 # 开发日志
 
+## 2026-12-17（Phase 2 体验升级 · 0.2.1 / 0.2.2-phase2）
+
+### 1. 真机反馈与迭代修复（0.2.1-phase2）
+
+- 用户真机实测反馈 API 密钥输入框无法粘贴：定位为 `KeyboardType.Password` 触发国产系统安全键盘禁用了剪贴板粘贴。
+- 将输入框改为 `KeyboardType.Ascii`（关闭自动纠错），新增基于 `ClipboardManager.coerceToText` 的一键「从剪贴板粘贴」（兼容网页富文本、自动去首尾空白与 `Bearer ` 前缀）与「显示/隐藏密钥」切换，并为 Base URL 新增一键粘贴、消息详情新增 `SelectionContainer` 长按选中复制。用户真机确认 API 连接测试成功。
+
+### 2. 弹窗音效、多来源扩展与优先级视觉升级（0.2.2-phase2，versionCode 4）
+
+- **P0 / P1 弹窗与提示音**：新增独立高重要性渠道 `p0_urgent_popup_v2`（双段震动 + 提示音 + `CATEGORY_ALARM`）与 `p1_important_popup_v1`（单段震动 + 提示音 + `CATEGORY_MESSAGE`），标题清晰展示 `【紧急/重要 · 来源】会话`，新增 `VIBRATE` 权限、应用内一键测试弹窗音效及直达系统通知渠道设置入口；监听器防回环守卫扩展至全部提醒渠道。
+- **多来源扩展**：新增适配 **QQ / TIM / QQ HD**（`com.tencent.mobileqq` / `com.tencent.tim` / `com.tencent.minihd.qq`）、**QQ 邮箱**（`com.tencent.androidqqmail`）与 **Gmail**（`com.google.android.gm`），针对 QQ 折叠摘要/媒体占位和邮件「发件人 + 主题 + 正文摘要」/ `InboxStyle` 专项解析，并在 AI 请求中附带 `sourceType`。
+- **双维分类与柔和优先级视觉**：消息中心拆分为可组合的「重要程度（带实时计数）× 信息来源」筛选，并支持「按时间 / 按重要程度分组」切换；新增深浅色柔和语义配色（[UiThemeTokens.kt](app/src/main/java/com/aiinbox/assistant/UiThemeTokens.kt)）、P0/P1 左侧 4dp 细强调条及 P3 自动弱化展示。Room 保持 `version = 2` 无表结构变更。
+- **主机验证**：离线复编 `BUILD SUCCESSFUL in 2m 6s`（退出码 `0`，**0 Kotlin 编译警告**），单元测试 **41/41 通过**；Debug APK `10,006,374` 字节，SHA-256 `2e0b02e2222b764c28ae0fa8bae3d7edfc416a3cddcd862d24a2c28dddf82ef0`。真机弹窗横幅、QQ/邮件通知与覆盖升级留待真机实测。
+
+---
+
 ## 2026-12-17（Phase 2 MVP · 0.2.0-phase2）
 
 ### 1. 阶段目标与架构落地

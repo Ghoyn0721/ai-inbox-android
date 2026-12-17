@@ -3,6 +3,7 @@ package com.aiinbox.core.contract
 enum class SourceType(val packageName: String?) {
     WECHAT("com.tencent.mm"), WECOM("com.tencent.wework"),
     SELF_TEST("com.aiinbox.assistant"), QQ("com.tencent.mobileqq"),
+    QQ_MAIL("com.tencent.androidqqmail"), GMAIL("com.google.android.gm"),
     EMAIL(null), CALENDAR(null), UNKNOWN(null);
 
     companion object {
@@ -11,7 +12,9 @@ enum class SourceType(val packageName: String?) {
             name == WECHAT.packageName -> WECHAT
             name == WECOM.packageName -> WECOM
             name == selfTestPackage -> SELF_TEST
-            name == QQ.packageName -> QQ
+            name == QQ.packageName || name == "com.tencent.tim" || name == "com.tencent.minihd.qq" -> QQ
+            name == QQ_MAIL.packageName -> QQ_MAIL
+            name == GMAIL.packageName -> GMAIL
             else -> UNKNOWN
         }
     }
@@ -23,7 +26,7 @@ enum class ContentKind { TEXT, MEDIA_PLACEHOLDER, HIDDEN_OR_REDACTED, EMPTY, SUM
 enum class ListenerEventType {
     CONNECTED, DISCONNECTED, REBIND_REQUESTED, BOOT_REBIND, DEDUP_SKIPPED,
     FILTERED_OUT, PARSE_WARNING, ACTIVE_SYNC, ERROR, EXPORT, CLEARED,
-    AI_ANALYZED, AI_CACHE_HIT, AI_SKIPPED, AI_FALLBACK, AI_ERROR, P0_ALERT_SENT, RETENTION_CLEANUP
+    AI_ANALYZED, AI_CACHE_HIT, AI_SKIPPED, AI_FALLBACK, AI_ERROR, P0_ALERT_SENT, P1_ALERT_SENT, RETENTION_CLEANUP
 }
 
 data class MessageSourceDescriptor(

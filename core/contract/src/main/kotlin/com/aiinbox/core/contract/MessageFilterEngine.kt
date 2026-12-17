@@ -34,7 +34,10 @@ object MessageFilterEngine {
         val text = message.body.orEmpty().trim()
         val (priority, reason) = when {
             matchedKeywords.isNotEmpty() -> PriorityLevel.P1 to "命中重要关键词"
-            message.chatType == ChatType.DIRECT -> PriorityLevel.P1 to "私聊消息"
+            message.chatType == ChatType.DIRECT -> {
+                val email = message.sourceType == SourceType.QQ_MAIL || message.sourceType == SourceType.GMAIL
+                PriorityLevel.P1 to if (email) "单封邮件" else "私聊消息"
+            }
             text.length <= 4 -> PriorityLevel.P3 to "简短消息"
             else -> PriorityLevel.P2 to "一般消息"
         }

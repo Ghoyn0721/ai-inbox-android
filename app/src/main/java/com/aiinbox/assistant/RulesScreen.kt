@@ -19,7 +19,7 @@ internal fun <T> Choices(options: List<Pair<T, String>>, current: T, select: (T)
     }
 }
 
-private val sources = listOf(null to "全部来源", "WECHAT" to "微信", "WECOM" to "企业微信", "SELF_TEST" to "自测")
+private val sources = SourceFilter.entries.map { it.source to it.label }
 private val targets = listOf(RuleMatchTarget.CONVERSATION to "会话", RuleMatchTarget.GROUP to "群名",
     RuleMatchTarget.SENDER to "发送者", RuleMatchTarget.ANY to "任意字段")
 
@@ -39,13 +39,21 @@ internal fun RulesScreen(vm: UiViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Panel {
             Text("采集来源", style = MaterialTheme.typography.titleMedium)
+            Caption("即时通讯")
             Toggle("微信", settings.captureWeChat) { vm.save(settings.copy(captureWeChat = it)) }
             Toggle("企业微信", settings.captureWeCom) { vm.save(settings.copy(captureWeCom = it)) }
+            Toggle("QQ / TIM", settings.captureQq) { vm.save(settings.copy(captureQq = it)) }
+            HorizontalDivider()
+            Caption("电子邮箱")
+            Toggle("QQ 邮箱", settings.captureQqMail) { vm.save(settings.copy(captureQqMail = it)) }
+            Toggle("谷歌邮箱 Gmail", settings.captureGmail) { vm.save(settings.copy(captureGmail = it)) }
+            HorizontalDivider()
+            Caption("调试")
             Toggle("捕获自测通知", settings.captureSelfTest) { vm.save(settings.copy(captureSelfTest = it)) }
         }
         Panel {
             Text("AI 外发授权模式", style = MaterialTheme.typography.titleMedium)
-            Caption("启用 AI 后，符合条件的新消息会发送正文、聊天类型和命中关键词。黑名单优先，消息仍保存在本地。")
+            Caption("启用 AI 后，符合条件的新消息会发送来源类型、正文、聊天类型和命中关键词。黑名单优先，消息仍保存在本地。")
             AiOutboundPolicy.entries.forEach { option ->
                 Row(Modifier.fillMaxWidth().clickable { vm.ai.setPolicy(option) },
                     verticalAlignment = Alignment.CenterVertically) {

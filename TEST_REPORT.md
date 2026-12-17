@@ -1,8 +1,40 @@
 # 测试报告
 
-> **Phase 2 当前状态（2026-12-17，0.2.0-phase2）** 主机全量 Gradle 构建与离线复编均已通过，**32/32 项 JVM 单元测试通过**（含 `:core:ai` `MockWebServer` 测试与过滤规则测试），零 Kotlin 编译警告，KSP 导出 Room v2 Schema (`2.json`) 与显式 `MIGRATION_1_2` 一致，静态隐私扫描 0 命中。Phase 2 新增真机场景（Keystore 加解密、真实 API 联调、P0 通知深链与 v1 → v2 覆盖升级）尚待真机验证。
+> **当前状态（2026-12-17，0.2.2-phase2 · versionCode 4）** 主机全量 Gradle 构建通过，**41/41 项 JVM 单元测试通过**，零 Kotlin 编译警告，Room 保持 v2（无表结构变更），静态隐私扫描 0 命中。用户已在真机完成 0.2.1 API 连接测试；0.2.2 新增的 P0/P1 横幅音效、QQ/QQ邮箱/Gmail 真机通知采集与分组界面尚待真机验证。
 
-## Phase 2 主机构建与测试（0.2.0-phase2，versionCode 2）
+## Phase 2.2 主机构建与测试（0.2.2-phase2，versionCode 4）
+
+执行命令：
+
+```text
+gradle.bat --no-daemon --offline --init-script <temp-aliyun-init.gradle> :core:contract:test :core:ai:test :core:database:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --stacktrace
+```
+
+构建结果：`BUILD SUCCESSFUL in 2m 6s`（`74 actionable tasks: 33 executed, 41 up-to-date`），退出码 `0`，**Kotlin 编译警告为 0**。
+
+| 测试类或任务 | 结果 | 耗时 |
+|---|---|---|
+| `com.aiinbox.core.contract.ParserTest` | 18/18 通过 | 0.039 s |
+| `com.aiinbox.core.contract.MessageDeduplicatorTest` | 4/4 通过 | 0.098 s |
+| `com.aiinbox.core.contract.MessageFilterEngineTest` | 6/6 通过 | 0.028 s |
+| `com.aiinbox.core.ai.OpenAiCompatibleAnalyzerTest` | 7/7 通过 | 2.779 s |
+| `com.aiinbox.assistant.DiagnosticExporterTest` | 4/4 通过 | 0.032 s |
+| `com.aiinbox.assistant.AlertPolicyTest` | 2/2 通过 | 0.051 s |
+| `:core:database:testDebugUnitTest` | NO-SOURCE | — |
+
+共 **41/41 通过**，失败 0，错误 0，跳过 0。
+
+| 0.2.2 产物与审计 | 结果 |
+|---|---|
+| 路径 | `app/build/outputs/apk/debug/app-debug.apk` |
+| 大小 | 10,006,374 字节（约 9.54 MB） |
+| SHA-256 | `2e0b02e2222b764c28ae0fa8bae3d7edfc416a3cddcd862d24a2c28dddf82ef0` |
+| `aapt2 dump badging` | `com.aiinbox.assistant` · `versionCode=4` · `versionName=0.2.2-phase2` · `targetSdk=35` |
+| `aapt2 dump permissions` | `INTERNET`、`ACCESS_NETWORK_STATE`、`RECEIVE_BOOT_COMPLETED`、`POST_NOTIFICATIONS`、`VIBRATE` 及 AndroidX `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` |
+
+---
+
+## Phase 2.0 主机构建与测试（0.2.0-phase2，versionCode 2，历史基线）
 
 使用 Temurin JDK 17.0.21.1+2、Gradle 8.11.1、Android SDK 35 与主机临时初始化脚本（未修改仓库官方源配置）执行：
 

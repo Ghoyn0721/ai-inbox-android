@@ -85,7 +85,7 @@ class AnalysisCoordinator(
         if (!force) {
             val hit = repo.findCachedAnalysis(fingerprint, now - day)
             if (hit != null) {
-                persist(hit.copy(messageId = id, status = CACHE_HIT.name, fromCache = true,
+                persist(item, hit.copy(messageId = id, status = CACHE_HIT.name, fromCache = true,
                     createdAtMillis = now, promptTokens = 0, completionTokens = 0, estimatedCostUsd = 0.0,
                     alertNotifiedAtMillis = base.alertNotifiedAtMillis), today, false, false)
                 return
@@ -125,10 +125,12 @@ class AnalysisCoordinator(
                 promptTokens = promptTokens, completionTokens = completionTokens, estimatedCostUsd = estimatedCostUsd,
                 isFallback = isFallback, errorMessage = error)
         }
-        persist(entity, today, blocked == null, error != null)
+        persist(item, entity, today, blocked == null, error != null)
     }
 
-    private suspend fun persist(entity: MessageAnalysisEntity, today: String, called: Boolean, error: Boolean) {
+    private suspend fun persist(
+        item: MessageWithAnalysis, entity: MessageAnalysisEntity, today: String, called: Boolean, error: Boolean
+    ) {
         repo.insertUsageLog(AiUsageLogEntity(createdAtMillis = entity.createdAtMillis, dayKey = today,
             status = entity.status, called = called, error = error, promptTokens = entity.promptTokens,
             completionTokens = entity.completionTokens, estimatedCostUsd = entity.estimatedCostUsd))
@@ -140,12 +142,23 @@ class AnalysisCoordinator(
             SKIPPED.name -> repo.recordEvent(AI_SKIPPED, "已跳过分析")
         }
         val config = prefs.config.value
-        if (!config.enabled || !config.notifyOnP0 || entity.priority != "P0" || entity.alertNotifiedAtMillis != null) return
+        val event = entity.alertEvent(config) ?: return
         val now = System.currentTimeMillis()
-        if (repo.hasRecentP0AlertForFingerprint(entity.contentFingerprint, now - 1_800_000L)) return
-        if (runCatching { notifier.send(entity) }.getOrDefault(false)) {
+        if (repo.hasRecentAlertForFingerprint(entity.contentFingerprint, now - 1_800_000L)) return
+        if (runCatching { notifier.send(item.copy(analysis = entity), config.alertVibrate) }.getOrDefault(false)) {
             repo.markAlertNotified(entity.messageId, now)
-            repo.recordEvent(P0_ALERT_SENT, "已发送 P0 提醒")
-        } else repo.recordEvent(ERROR, "无法发送 P0 提醒，请检查通知权限与渠道")
+            repo.recordEvent(event, "已发送 ${entity.priority} 提醒")
+        } else repo.recordEvent(ERROR, "无法发送 ${entity.priority} 提醒，请检查通知权限与渠道")
+    }
+}
+
+internal fun MessageAnalysisEntity.alertEvent(config: AiConfig): ListenerEventType? {
+    if (!config.enabled || alertNotifiedAtMillis != null || (status != ANALYZED.name && status != CACHE_HIT.name)) {
+        return null
+    }
+    return when (priority) {
+        PriorityLevel.P0.name -> P0_ALERT_SENT.takeIf { config.notifyOnP0 }
+        PriorityLevel.P1.name -> P1_ALERT_SENT.takeIf { config.notifyOnP1 }
+        else -> null
     }
 }

@@ -20,7 +20,9 @@ class AiPreferences(context: Context) {
         inputPricePerMillionUsd = number("input", defaults.inputPricePerMillionUsd),
         outputPricePerMillionUsd = number("output", defaults.outputPricePerMillionUsd),
         fallbackToLocalOnLimitOrError = prefs.getBoolean("fallback", true),
-        notifyOnP0 = prefs.getBoolean("notify", true)
+        notifyOnP0 = prefs.getBoolean("notify", true),
+        notifyOnP1 = prefs.getBoolean("notifyP1", true),
+        alertVibrate = prefs.getBoolean("alertVibrate", true)
     ))
     private val policyState = MutableStateFlow(AiOutboundPolicy.valueOf(
         prefs.getString("policy", null) ?: AiOutboundPolicy.ALL_EXCEPT_BLACKLIST.name))
@@ -54,7 +56,8 @@ class AiPreferences(context: Context) {
                 .putInt("limit", dailyCallLimit).putString("budget", dailyBudgetUsd.toString())
                 .putString("input", inputPricePerMillionUsd.toString())
                 .putString("output", outputPricePerMillionUsd.toString())
-                .putBoolean("fallback", fallbackToLocalOnLimitOrError).putBoolean("notify", notifyOnP0).apply()
+                .putBoolean("fallback", fallbackToLocalOnLimitOrError).putBoolean("notify", notifyOnP0)
+                .putBoolean("notifyP1", notifyOnP1).putBoolean("alertVibrate", alertVibrate).apply()
         }
         configState.value = value
     }

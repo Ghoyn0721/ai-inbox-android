@@ -13,6 +13,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aiinbox.assistant.notification.PriorityAlertNotifier
 import com.aiinbox.core.contract.*
 
 @Composable
@@ -33,12 +34,14 @@ internal fun SettingsScreen(vm: UiViewModel) {
         if (clip.itemCount == 0) return ""
         return clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
     }
-    var draft by remember(saved) { mutableStateOf(saved) }
-    var calls by remember(saved) { mutableStateOf(saved.dailyCallLimit.toString()) }
-    var budget by remember(saved) { mutableStateOf(saved.dailyBudgetUsd.toString()) }
-    var input by remember(saved) { mutableStateOf(saved.inputPricePerMillionUsd.toString()) }
-    var output by remember(saved) { mutableStateOf(saved.outputPricePerMillionUsd.toString()) }
-    var timeout by remember(saved) { mutableStateOf(saved.timeoutSeconds.toString()) }
+    // Alert switches save immediately. Keep unsaved model and quota edits intact.
+    val modelSettings = saved.copy(notifyOnP0 = true, notifyOnP1 = true, alertVibrate = true)
+    var draft by remember(modelSettings) { mutableStateOf(saved) }
+    var calls by remember(modelSettings) { mutableStateOf(saved.dailyCallLimit.toString()) }
+    var budget by remember(modelSettings) { mutableStateOf(saved.dailyBudgetUsd.toString()) }
+    var input by remember(modelSettings) { mutableStateOf(saved.inputPricePerMillionUsd.toString()) }
+    var output by remember(modelSettings) { mutableStateOf(saved.outputPricePerMillionUsd.toString()) }
+    var timeout by remember(modelSettings) { mutableStateOf(saved.timeoutSeconds.toString()) }
 
     fun save() {
         val limit = calls.toIntOrNull()
@@ -52,7 +55,8 @@ internal fun SettingsScreen(vm: UiViewModel) {
             vm.notice("请检查次数、预算、单价与超时范围")
             return
         }
-        vm.saveAi(draft.copy(baseUrl = draft.baseUrl.trim().trimEnd('/'), model = draft.model.trim(),
+        vm.saveAi(draft.copy(notifyOnP0 = saved.notifyOnP0, notifyOnP1 = saved.notifyOnP1,
+            alertVibrate = saved.alertVibrate, baseUrl = draft.baseUrl.trim().trimEnd('/'), model = draft.model.trim(),
             dailyCallLimit = limit, dailyBudgetUsd = usd, inputPricePerMillionUsd = inRate,
             outputPricePerMillionUsd = outRate, timeoutSeconds = seconds), secret.trim())
         secret = ""
@@ -66,10 +70,27 @@ internal fun SettingsScreen(vm: UiViewModel) {
                 "当前允许发送黑名单以外的可用正文。可在「规则」限制为仅白名单。" else "当前仅允许发送白名单消息。")
             Caption("更改 AI 开关与参数后，请点击下方「保存 AI 设置」。")
             Toggle("启用 AI 分析", draft.enabled) { draft = draft.copy(enabled = it) }
-            Toggle("P0 紧急推送", draft.notifyOnP0) { draft = draft.copy(notifyOnP0 = it) }
             Toggle("关闭、超限或出错时使用本地规则", draft.fallbackToLocalOnLimitOrError) {
                 draft = draft.copy(fallbackToLocalOnLimitOrError = it)
             }
+        }
+        Panel {
+            Text("重要消息弹窗与音效", style = MaterialTheme.typography.titleMedium)
+            Caption("开关即时保存。仅 AI 分析或缓存命中时自动提醒，测试无需启用 AI。")
+            Toggle("P0 紧急弹窗与提示音", saved.notifyOnP0, enabled = !busy) { vm.ai.save(saved.copy(notifyOnP0 = it)) }
+            Toggle("P1 重要消息弹窗与提示音", saved.notifyOnP1, enabled = !busy) { vm.ai.save(saved.copy(notifyOnP1 = it)) }
+            Toggle("提醒震动反馈", saved.alertVibrate, enabled = !busy) { vm.ai.save(saved.copy(alertVibrate = it)) }
+            Caption("震动开关设定渠道初始值。渠道创建后，请在下方系统设置中分别调整震动。")
+            for (level in listOf(PriorityLevel.P0, PriorityLevel.P1)) {
+                val channel = if (level == PriorityLevel.P0) PriorityAlertNotifier.CHANNEL_P0 else PriorityAlertNotifier.CHANNEL_P1
+                FilledTonalButton(onClick = { vm.testPopup(level) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("测试 $level 弹窗音效")
+                }
+                OutlinedButton(onClick = { vm.openChannel(channel) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("$level 系统横幅/铃声设置")
+                }
+            }
+            Caption("OPPO ColorOS、MIUI 等系统如未弹出悬浮横幅，请点上方设置开启「横幅通知」与铃声。")
         }
         Panel {
             Text("模型服务", style = MaterialTheme.typography.titleMedium)

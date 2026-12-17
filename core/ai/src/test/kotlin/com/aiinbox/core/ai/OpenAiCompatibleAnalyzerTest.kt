@@ -49,6 +49,22 @@ class OpenAiCompatibleAnalyzerTest {
         assertTrue(payload.contains("没有明确截止时间必须为 null"))
     }
 
+    @Test fun emailSourceAndVisibleTextReachTheModel() {
+        val snapshot = RawNotificationSnapshot("com.google.android.gm", "k", 1, postTimeMillis = 1,
+            title = "private sender", text = "报告提交", bigText = "明天截止")
+        val mail = (WeChatWeComNotificationParser().parse(snapshot) as ParseOutcome.Parsed).messages.single()
+        reply(json.replace("P0", "P1"))
+        val result = runBlocking { analyzer.analyze(config, secret, AiAnalysisRequest(mail)) }
+        assertEquals(PriorityLevel.P1, result.priority)
+        assertEquals("明天", result.deadline)
+        val payload = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val user = payload.getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonPrimitive.content
+        val data = Json.parseToJsonElement(user).jsonObject
+        assertEquals("GMAIL", data.getValue("sourceType").jsonPrimitive.content)
+        assertEquals("报告提交\n明天截止", data.getValue("body").jsonPrimitive.content)
+        assertFalse(user.contains("private sender"))
+    }
+
     @Test fun fencedAndUnsupportedDeadline() {
         reply("结果\n```json\n" + json.replace("明天", "下周五") + "\n```")
         assertNull(analyze().deadline)

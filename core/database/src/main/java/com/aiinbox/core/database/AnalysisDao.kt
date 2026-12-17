@@ -3,6 +3,9 @@ package com.aiinbox.core.database
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
+private const val INCOMPLETE = """m.captureStatus != 'COMPLETE' OR a.status IS NULL
+    OR a.status IN ('PENDING','FAILED','LOCAL_FALLBACK','SKIPPED')"""
+
 private const val JOINED = """SELECT m.*, a.* FROM captured_messages AS m
     LEFT JOIN message_analyses AS a ON m.id = a.messageId """
 
@@ -19,10 +22,19 @@ private const val USAGE = """SELECT
 
 @Dao
 interface AnalysisDao {
+    @Query("""SELECT COUNT(*) AS allCount,
+        COUNT(CASE WHEN a.priority = 'P0' THEN 1 END) AS p0Count,
+        COUNT(CASE WHEN a.priority = 'P1' THEN 1 END) AS p1Count,
+        COUNT(CASE WHEN a.priority = 'P2' THEN 1 END) AS p2Count,
+        COUNT(CASE WHEN a.priority = 'P3' THEN 1 END) AS p3Count,
+        COUNT(CASE WHEN $INCOMPLETE THEN 1 END) AS pendingOrIncompleteCount
+        FROM captured_messages AS m LEFT JOIN message_analyses AS a ON m.id = a.messageId
+        WHERE (:sourceType IS NULL OR m.sourceType = :sourceType)""")
+    fun observePriorityCounts(sourceType: String?): Flow<PriorityCounts>
+
     @Query(JOINED + """WHERE (:sourceType IS NULL OR m.sourceType = :sourceType)
         AND (:priority IS NULL OR a.priority = :priority)
-        AND (:onlyPendingOrIncomplete = 0 OR m.captureStatus != 'COMPLETE' OR a.status IS NULL
-            OR a.status IN ('PENDING','FAILED','LOCAL_FALLBACK','SKIPPED'))
+        AND (:onlyPendingOrIncomplete = 0 OR $INCOMPLETE)
         AND (:query IS NULL OR instr(lower(coalesce(m.conversationLabel,'') || ' ' ||
             coalesce(m.sender,'') || ' ' || coalesce(m.body,'') || ' ' || coalesce(a.summary,'')), lower(:query)) > 0)
         ORDER BY m.receivedAtMillis DESC, m.id DESC""")
@@ -48,7 +60,7 @@ interface AnalysisDao {
 
     @Query("""SELECT EXISTS(SELECT 1 FROM message_analyses WHERE contentFingerprint = :fingerprint
         AND alertNotifiedAtMillis >= :sinceMillis)""")
-    suspend fun hasRecentP0AlertForFingerprint(fingerprint: String, sinceMillis: Long): Boolean
+    suspend fun hasRecentAlertForFingerprint(fingerprint: String, sinceMillis: Long): Boolean
 
     @Query("SELECT * FROM message_analyses")
     suspend fun allAnalyses(): List<MessageAnalysisEntity>
