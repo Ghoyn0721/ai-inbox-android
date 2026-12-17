@@ -1,13 +1,16 @@
 package com.aiinbox.assistant
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aiinbox.core.contract.*
@@ -20,8 +23,16 @@ internal fun SettingsScreen(vm: UiViewModel) {
     val keyStatus by vm.keyStatus.collectAsStateWithLifecycle()
     val connection by vm.connection.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     var secret by remember { mutableStateOf("") }
+    var showSecret by remember { mutableStateOf(false) }
+    fun readClipboard(): String {
+        val manager = context.getSystemService(ClipboardManager::class.java) ?: return ""
+        val clip = manager.primaryClip ?: return ""
+        if (clip.itemCount == 0) return ""
+        return clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
+    }
     var draft by remember(saved) { mutableStateOf(saved) }
     var calls by remember(saved) { mutableStateOf(saved.dailyCallLimit.toString()) }
     var budget by remember(saved) { mutableStateOf(saved.dailyBudgetUsd.toString()) }
@@ -68,15 +79,43 @@ internal fun SettingsScreen(vm: UiViewModel) {
                 secret = ""
             }
             OutlinedTextField(draft.baseUrl, { draft = draft.copy(baseUrl = it) }, Modifier.fillMaxWidth(),
-                singleLine = true, label = { Text("Base URL") })
+                singleLine = true, label = { Text("Base URL") },
+                trailingIcon = {
+                    TextButton(onClick = {
+                        val pasted = readClipboard()
+                        if (pasted.isEmpty()) vm.notice("剪贴板为空")
+                        else {
+                            draft = draft.copy(baseUrl = pasted)
+                            vm.notice("已粘贴 Base URL")
+                        }
+                    }) { Text("粘贴") }
+                })
             OutlinedTextField(draft.model, { draft = draft.copy(model = it) }, Modifier.fillMaxWidth(),
                 singleLine = true, label = { Text("Model") })
             Caption("API Key · $keyStatus  |  Android Keystore · AES-256-GCM")
             OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(), singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                visualTransformation = PasswordVisualTransformation(), label = { Text("新 API Key（留空保留）") })
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+                visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                label = { Text("新 API Key（留空保留）") })
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(enabled = !busy, onClick = {
+                    val raw = readClipboard()
+                    val pasted = raw.removePrefix("Bearer ").removePrefix("bearer ").trim()
+                    if (pasted.isEmpty()) {
+                        vm.notice("剪贴板为空，请先复制 API Key")
+                    } else {
+                        secret = pasted
+                        vm.notice("已从剪贴板粘贴（${pasted.length} 字符），请点击下方保存")
+                    }
+                }) { Text("从剪贴板粘贴") }
+                TextButton(onClick = { showSecret = !showSecret }) {
+                    Text(if (showSecret) "隐藏密钥" else "显示密钥")
+                }
+                TextButton(enabled = !busy, onClick = { secret = ""; showSecret = false; vm.clearKey() }) {
+                    Text("清除密钥并停用 AI")
+                }
+            }
             Caption("仅使用可信服务。更改地址时需重新输入密钥。")
-            TextButton(enabled = !busy, onClick = { secret = ""; vm.clearKey() }) { Text("清除密钥并停用 AI") }
         }
         Panel {
             Text("每日用量限制", style = MaterialTheme.typography.titleMedium)

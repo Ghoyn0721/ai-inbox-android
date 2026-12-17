@@ -3,6 +3,7 @@ package com.aiinbox.assistant
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -201,9 +202,11 @@ private fun Details(vm: UiViewModel, item: MessageWithAnalysis, close: () -> Uni
                 }
             }
             items(fields) { (key, value) ->
-                Column {
-                    Caption(key)
-                    Text(value?.toString() ?: "未提供")
+                SelectionContainer {
+                    Column {
+                        Caption(key)
+                        Text(value?.toString() ?: "未提供")
+                    }
                 }
             }
             item {
