@@ -543,7 +543,18 @@ private fun Details(vm: UiViewModel, item: MessageWithAnalysis, close: () -> Uni
                         Caption("输入 ${a.promptTokens} / 输出 ${a.completionTokens} tokens · USD %.6f".format(a.estimatedCostUsd))
                     }
                     a?.errorMessage?.let { Caption("异常 · $it") }
-                    Button(onClick = { vm.reanalyze(m.id) }, enabled = !busy) { Text("重新分析") }
+                    FlatSectionLabel("纠正重要度")
+                    FlatSegments(levels.map { it to it }, a?.priority) { level ->
+                        if (!busy && level != a?.priority) {
+                            vm.correctPriority(m.id, PriorityLevel.valueOf(level))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.reanalyze(m.id) }, enabled = !busy,
+                            modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text("重新分析") }
+                        FilledTonalButton(onClick = { vm.createTodoFromMessage(m.id); close() }, enabled = !busy,
+                            modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text("转为待办") }
+                    }
                     if (value.isNotBlank()) {
                         Caption("规则对象 · $value")
                         Row {

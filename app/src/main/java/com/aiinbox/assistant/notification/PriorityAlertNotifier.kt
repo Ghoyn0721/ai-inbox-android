@@ -21,6 +21,8 @@ import com.aiinbox.assistant.R
 import com.aiinbox.assistant.sourceName
 import com.aiinbox.core.contract.PriorityLevel
 import com.aiinbox.core.database.MessageWithAnalysis
+import com.aiinbox.core.database.DailyBriefingEntity
+import com.aiinbox.core.database.TodoEntity
 
 class PriorityAlertNotifier(private val context: Context) {
     companion object {
@@ -31,10 +33,17 @@ class PriorityAlertNotifier(private val context: Context) {
         }
 
         fun isAlertChannel(channelId: String?) = channelId == "p0_urgent_alerts" ||
+            channelId == CHANNEL_TODO_REMINDER || channelId == CHANNEL_DAILY_BRIEFING ||
             channelId?.startsWith("p0_urgent_popup_") == true ||
             channelId?.startsWith("p1_important_popup_") == true
 
         const val EXTRA_OPEN_MESSAGE_ID = "open_message_id"
+        const val CHANNEL_TODO_REMINDER = "todo_deadline_reminders_v1"
+        const val CHANNEL_DAILY_BRIEFING = "daily_briefing_v1"
+        const val EXTRA_OPEN_TAB = "open_tab"
+        const val EXTRA_OPEN_TODO_ID = "open_todo_id"
+        const val TAB_TODO = "todo"
+        const val TAB_BRIEFING = "briefing"
     }
 
     private val manager = checkNotNull(context.getSystemService(NotificationManager::class.java))
@@ -155,6 +164,39 @@ class PriorityAlertNotifier(private val context: Context) {
         manager.notify("alert_$id", id.toInt(), notification)
         return true
     }
+
+    fun sendTodoReminder(todo: TodoEntity, vibrate: Boolean) =
+        postWorkflow(CHANNEL_TODO_REMINDER, "待办截止提醒", TAB_TODO, todo.id, vibrate,
+            "待办 · ${todo.title}", todo.deadlineText?.let { "截止 · $it" } ?: "请查看待办详情")
+
+    fun sendDailyBriefing(briefing: DailyBriefingEntity) =
+        postWorkflow(CHANNEL_DAILY_BRIEFING, "每日简报", TAB_BRIEFING, briefing.id, false,
+            "${briefing.briefingDate} 每日简报", briefing.headline)
+
+    @SuppressLint("MissingPermission")
+    private fun postWorkflow(channelId: String, name: String, tab: String, id: Long, vibrate: Boolean,
+        title: String, text: String): Boolean {
+        if (!NotificationAccessHelper.isPostNotificationsGranted(context) || !manager.areNotificationsEnabled()) return false
+        manager.createNotificationChannel(NotificationChannel(channelId, name, NotificationManager.IMPORTANCE_DEFAULT).apply {
+            enableVibration(vibrate)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        })
+        val channel = manager.getNotificationChannel(channelId) ?: return false
+        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val intent = Intent(context, MainActivity::class.java).setData(Uri.parse("aiinbox://$tab/$id"))
+            .putExtra(EXTRA_OPEN_TAB, tab)
+        if (tab == TAB_TODO) intent.putExtra(EXTRA_OPEN_TODO_ID, id)
+        val pending = PendingIntent.getActivity(context, id.toInt(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
+            .setContentIntent(pending).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER).build()
+        manager.notify("${tab}_$id", id.toInt(), notification)
+        return true
+    }
+
+    fun cancelTodo(todoId: Long) = manager.cancel("${TAB_TODO}_$todoId", todoId.toInt())
 
     fun cancel(messageId: Long) {
         manager.cancel("alert_$messageId", messageId.toInt())

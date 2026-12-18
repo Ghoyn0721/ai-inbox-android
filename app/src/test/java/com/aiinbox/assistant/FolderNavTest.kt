@@ -8,7 +8,8 @@ import org.junit.Test
 
 class FolderNavTest {
     private val folders = listOf(AiModel, AiBudget, ProfileAndKeywords, Sources, RulesHub,
-        AlertsHub, Appearance, StatusOverview, Storage)
+        AlertsHub, Appearance, StatusOverview, Storage, BatchAndEscalation, Corrections,
+        BriefingAndDnd, TodoReminderSettings)
     private val children = mapOf(
         ProfileAndKeywords to listOf(ProfileEditor, KeywordList),
         RulesHub to listOf(ChatRulesList, RecentChats),
@@ -18,7 +19,7 @@ class FolderNavTest {
 
     @Test fun stableKeysRestoreEveryPage() {
         val routes = listOf(Root) + folders + children.values.flatten()
-        assertEquals(18, routes.map { it.key }.distinct().size)
+        assertEquals(22, routes.map { it.key }.distinct().size)
         routes.forEach { assertEquals(it, ManageRoute.fromKey(it.key)) }
         listOf(null, "", "missing", "alert-P2").forEach { assertEquals(Root, ManageRoute.fromKey(it)) }
     }
@@ -28,6 +29,15 @@ class FolderNavTest {
         assertEquals(Root, Root.pop())
         assertEquals(listOf(Root), Root.trail())
         assertEquals(emptyList<String>(), Root.breadcrumb())
+    }
+
+    @Test fun notificationDestinationsRespectValidIdsAndExplicitTabs() {
+        assertEquals(NotificationDestination(1, messageId = 42), NotificationDestination.fromExtras(42, "todo", 7))
+        assertEquals(NotificationDestination(0), NotificationDestination.fromExtras(0, "briefing", 7))
+        assertEquals(NotificationDestination(2, todoId = 7), NotificationDestination.fromExtras(-1, "todo", 7))
+        assertEquals(NotificationDestination(2), NotificationDestination.fromExtras(0, "todo", 0))
+        assertNull(NotificationDestination.fromExtras(0, null, 7))
+        assertNull(NotificationDestination.fromExtras(-1, "unknown", -1))
     }
 
     @Test fun pushPopAndResetFollowTheTree() {

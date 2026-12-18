@@ -1,8 +1,54 @@
 # 测试报告
 
-> **当前状态（2026-12-18，0.2.5-phase2 · versionCode 7）** 主机全量 Gradle 构建通过，**56/56 项 JVM 单元测试通过**，零 Kotlin 编译警告，Room 保持 v2（无表结构变更），权限无新增，静态隐私扫描 0 泄漏命中。0.2.5 AI 对话式左侧文件夹抽屉与三级设置目录留待真机实测体验。
+> **当前状态（2026-12-18，0.3.0-phase3 · versionCode 8）** 主机全量 Gradle 构建通过（已拉取并验证真实 `androidx.work:work-runtime-ktx:2.10.0`），KSP 导出 Room v3 `3.json` 并与 `MIGRATION_2_3` 核对一致，**70/70 项 JVM 单元测试通过**，零 Kotlin 编译警告，静态隐私/安全扫描 0 命中。真机覆盖升级（v2 → v3）、WorkManager 定时简报/截止提醒、勿扰拦截与 4 Tab 交互留待真机实测。
 
-## Phase 2.5 主机构建与测试（0.2.5-phase2，versionCode 7）
+## Phase 3 主机构建与测试（0.3.0-phase3，versionCode 8）
+
+执行命令：
+
+```text
+gradle.bat --no-daemon --offline --init-script <temp-aliyun-init.gradle> :core:contract:test :core:ai:test :core:database:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --stacktrace
+```
+
+构建结果：`BUILD SUCCESSFUL in 1m 25s`（`74 actionable tasks: 20 executed, 54 up-to-date`，首次联网拉取 WorkManager 与全量执行耗时 `2m 48s`），退出码 `0`，**Kotlin 编译警告为 0**。
+
+| 测试类或任务 | 结果 |
+|---|---|
+| `com.aiinbox.core.contract.ParserTest` | 18/18 通过 |
+| `com.aiinbox.core.contract.Phase3PoliciesTest` | 7/7 通过 |
+| `com.aiinbox.core.contract.MessageFilterEngineTest` | 6/6 通过 |
+| `com.aiinbox.core.contract.MessageDeduplicatorTest` | 4/4 通过 |
+| `com.aiinbox.core.contract.StatusKeywordPresetsTest` | 3/3 通过 |
+| `com.aiinbox.core.ai.OpenAiCompatibleAnalyzerTest` | 15/15 通过 |
+| `com.aiinbox.assistant.AlertPolicyTest` | 5/5 通过 |
+| `com.aiinbox.assistant.FolderNavTest` | 5/5 通过 |
+| `com.aiinbox.assistant.DiagnosticExporterTest` | 4/4 通过 |
+| `com.aiinbox.assistant.UiThemePresetTest` | 3/3 通过 |
+| `:core:database:testDebugUnitTest` | NO-SOURCE |
+
+共 **70/70 通过**，失败 0，错误 0，跳过 0。
+
+| 0.3.0 产物与审计 | 结果 |
+|---|---|
+| 路径 | `app/build/outputs/apk/debug/app-debug.apk` |
+| 大小 | 10,978,284 字节（约 10.47 MB） |
+| SHA-256 | `717fec6515963f0f689cf3521082647b6501c81487389c5513fb20f43d80c612` |
+| Room Schema | `3.json`（`identityHash = 2850b7687e4cda5ac3be63a45555b602`），与 `MIGRATION_2_3` 逐列逐索引一致 |
+| `aapt2 dump badging` | `com.aiinbox.assistant` · `versionCode=8` · `versionName=0.3.0-phase3` · `targetSdk=35` |
+| `aapt2 dump permissions` | `INTERNET`、`ACCESS_NETWORK_STATE`、`RECEIVE_BOOT_COMPLETED`、`POST_NOTIFICATIONS`、`VIBRATE`、WorkManager 合并的 `WAKE_LOCK` / `FOREGROUND_SERVICE` 及 AndroidX `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` |
+| 静态隐私与安全扫描 | 0 命中（无明文密钥/正文日志、无 `fallbackToDestructiveMigration`、保持 `allowBackup="false"`） |
+
+### Phase 3 待执行的真机验收项
+
+- 从 `v0.2.5-phase2` 覆盖安装 `v0.3.0-phase3`，确认历史消息、规则、密钥与主题设置完整保留（Room v2 → v3 无崩溃）。
+- 收到含明确截止时间的重要消息后，确认自动创建待办、待办列表状态流转（完成/延迟/编辑）与跳转原消息正常。
+- 测试「立即生成今日简报」与定时简报通知点击直达「简报」页、待办提醒通知点击直达对应待办。
+- 在「消息详情」修改优先级后，确认「纠错记录与偏好」新增记录且首页/消息列表实时刷新。
+- 开启勿扰时段后，验证 P1/简报静音并记录 `ALERT_SUPPRESSED_DND`，且 P0 穿透开关按预期生效。
+
+---
+
+## Phase 2.5 主机构建与测试（0.2.5-phase2，versionCode 7，历史基线）
 
 执行命令：
 

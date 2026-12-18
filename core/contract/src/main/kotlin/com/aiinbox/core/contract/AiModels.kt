@@ -23,13 +23,94 @@ data class AiConfig(
     val fallbackToLocalOnLimitOrError: Boolean = true,
     val notifyOnP0: Boolean = true,
     val notifyOnP1: Boolean = true,
-    val alertVibrate: Boolean = true
+    val alertVibrate: Boolean = true,
+    val batchAnalysisEnabled: Boolean = true,
+    val batchWindowSeconds: Int = 10,
+    val escalationModel: String = "",
+    val escalationConfidenceThreshold: Double = 0.65
 )
 
 data class AiAnalysisRequest(
     val message: NormalizedMessage,
     val matchedKeywords: List<String> = emptyList(),
-    val userProfile: String? = null
+    val userProfile: String? = null,
+    val recentCorrections: List<UserCorrectionHint> = emptyList()
+)
+
+data class UserCorrectionHint(
+    val conversationLabel: String?,
+    val newPriority: PriorityLevel,
+    val previousPriority: PriorityLevel? = null,
+    val sourceType: SourceType? = null
+) {
+    fun matches(message: NormalizedMessage) = !conversationLabel.isNullOrBlank() &&
+        conversationLabel.trim().equals(message.conversationLabel?.trim(), ignoreCase = true) &&
+        (sourceType == null || sourceType == message.sourceType)
+}
+
+data class BatchAnalysisItem(val messageId: Long, val request: AiAnalysisRequest)
+
+data class BatchAnalysisResult(
+    val results: Map<Long, AiAnalysisResult>,
+    val promptTokens: Long,
+    val completionTokens: Long,
+    val estimatedCostUsd: Double
+)
+
+data class BriefingInputItem(
+    val messageId: Long,
+    val summary: String,
+    val priority: PriorityLevel?,
+    val deadline: String? = null,
+    val deadlineAtMillis: Long? = null,
+    val allowAi: Boolean = true
+)
+
+data class BriefingTodoItem(
+    val todoId: Long,
+    val title: String,
+    val priority: PriorityLevel,
+    val sourceMessageId: Long? = null,
+    val deadline: String? = null,
+    val deadlineAtMillis: Long? = null,
+    val allowAi: Boolean = true
+)
+
+data class BriefingStats(
+    val totalMessages: Int = 0,
+    val urgentCount: Int = 0,
+    val importantCount: Int = 0,
+    val openTodoCount: Int = 0
+)
+
+data class BriefingEntry(
+    val messageId: Long?,
+    val todoId: Long?,
+    val title: String,
+    val priority: PriorityLevel?,
+    val deadline: String?,
+    val deadlineAtMillis: Long?,
+    val summaryNote: String? = null
+)
+
+data class DailyBriefingContent(
+    val dateKey: String,
+    val headline: String,
+    val urgentItems: List<BriefingEntry>,
+    val openTodos: List<BriefingEntry>,
+    val upcomingDeadlines: List<BriefingEntry>,
+    val examAndCourseItems: List<BriefingEntry>,
+    val opportunityItems: List<BriefingEntry>,
+    val otherImportantItems: List<BriefingEntry>,
+    val stats: BriefingStats
+)
+
+data class BriefingGenerationResult(
+    val content: DailyBriefingContent,
+    val fromAi: Boolean,
+    val promptTokens: Long = 0,
+    val completionTokens: Long = 0,
+    val estimatedCostUsd: Double = 0.0
 )
 
 data class KeywordSuggestionGroup(val category: String, val keywords: List<String>)
@@ -59,10 +140,18 @@ enum class AiError {
     AUTH_FAILED, RATE_LIMITED, SERVER_ERROR, TIMEOUT, NETWORK_ERROR, INVALID_URL, INVALID_RESPONSE
 }
 
-class AiException(val error: AiError) : Exception(error.name)
+class AiException(
+    val error: AiError,
+    val promptTokens: Long = 0,
+    val completionTokens: Long = 0,
+    val estimatedCostUsd: Double = 0.0
+) : Exception(error.name)
 data class AiConnectionTestResult(val success: Boolean, val message: String)
 
 interface AiAnalyzer {
+    suspend fun analyzeBatch(config: AiConfig, apiKey: String, items: List<BatchAnalysisItem>): BatchAnalysisResult
+    suspend fun generateBriefing(config: AiConfig, apiKey: String, dateKey: String, messages: List<BriefingInputItem>,
+        todos: List<BriefingTodoItem>, stats: BriefingStats, nowMillis: Long): BriefingGenerationResult
     suspend fun generateKeywords(config: AiConfig, apiKey: String, statusProfile: String): KeywordGenerationResult
     suspend fun analyze(config: AiConfig, apiKey: String, request: AiAnalysisRequest): AiAnalysisResult
     suspend fun testConnection(config: AiConfig, apiKey: String): AiConnectionTestResult

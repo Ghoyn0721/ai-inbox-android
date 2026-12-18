@@ -76,7 +76,12 @@ class OpenAiCompatibleAnalyzerTest {
     @Test fun malformedAndEchoedSecretsAreRejected() {
         for (content in listOf("{bad}", "{}", json.replace("紧急", secret))) {
             reply(content)
-            assertEquals(AiError.INVALID_RESPONSE, assertThrows(AiException::class.java) { analyze() }.error)
+            val failure = assertThrows(AiException::class.java) { analyze() }
+            assertEquals(AiError.INVALID_RESPONSE, failure.error)
+            assertEquals(100L, failure.promptTokens)
+            assertEquals(20L, failure.completionTokens)
+            assertEquals(0.00028, failure.estimatedCostUsd, 1e-10)
+            assertFalse(failure.stackTraceToString().contains(secret))
         }
     }
 
@@ -143,6 +148,96 @@ class OpenAiCompatibleAnalyzerTest {
             reply(content)
             assertEquals(AiError.INVALID_RESPONSE, assertThrows(AiException::class.java) { generate() }.error)
         }
+    }
+
+    @Test fun correctionsAreBoundedAndPrivateInSingleAndBatchRequests() {
+        val hints = List(10) { UserCorrectionHint("private label", PriorityLevel.P1, PriorityLevel.P3) }
+        val request = AiAnalysisRequest(message, recentCorrections = hints)
+        reply(json)
+        runBlocking { analyzer.analyze(config, secret, request) }
+        val single = lastUserData()
+        val corrections = single.getValue("userCorrections").jsonArray
+        assertEquals(8, corrections.size)
+        assertTrue(corrections.first().jsonObject.getValue("sameConversation").jsonPrimitive.boolean)
+        assertEquals("P1", corrections.first().jsonObject.getValue("newPriority").jsonPrimitive.content)
+        assertFalse(single.toString().contains("private"))
+        reply("""{"items":[]}""")
+        val result = runBlocking { analyzer.analyzeBatch(config, secret, listOf(BatchAnalysisItem(1, request))) }
+        assertTrue(result.results.isEmpty())
+        assertEquals(100L, result.promptTokens)
+        assertEquals(corrections, lastUserData().getValue("items").jsonArray.single().jsonObject["userCorrections"])
+    }
+
+    private fun row(id: Int) = json.replaceFirst("{", """{"messageId":$id,""")
+
+    @Test fun partialBatchValidatesEachBodyAndConservesUsage() {
+        val items = (1L..5).map { id ->
+            BatchAnalysisItem(id, AiAnalysisRequest(if (id == 1L) message else message.copy(body = "其他")))
+        }
+        reply("""{"items":[${row(2)},${row(1)},${row(3)},${row(4)},${row(4)},{"messageId":5},${row(6)}]}""")
+        val batch = runBlocking { analyzer.analyzeBatch(config, secret, items) }
+        assertEquals(setOf(1L, 2L, 3L), batch.results.keys)
+        assertEquals("明天", batch.results.getValue(1).deadline)
+        assertNull(batch.results.getValue(2).deadline)
+        assertEquals("其他", batch.results.getValue(2).originalQuote)
+        assertEquals(100L, batch.results.values.sumOf { it.promptTokens })
+        assertEquals(20L, batch.results.values.sumOf { it.completionTokens })
+        assertEquals(0.00028, batch.results.values.sumOf { it.estimatedCostUsd }, 1e-10)
+        assertEquals(5, lastUserData().getValue("items").jsonArray.size)
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { analyzer.analyzeBatch(config, secret, items + items.first().copy(messageId = 6)) }
+        }
+        assertEquals(1, server.requestCount)
+        reply("""{"items":[${row(1).replace("紧急", secret)}]}""")
+        assertThrows(AiException::class.java) { runBlocking { analyzer.analyzeBatch(config, secret, items) } }
+    }
+
+    @Test fun briefingOnlyAnnotatesKnownEntriesAndRoundTrips() {
+        val messages = listOf(BriefingInputItem(1, "考试确认", PriorityLevel.P0, "明天", 10),
+            BriefingInputItem(2, "面试", PriorityLevel.P1))
+        val todos = listOf(BriefingTodoItem(3, "提交", PriorityLevel.P1))
+        val stats = BriefingStats(2, 1, 1, 1)
+        fun generateBriefing() = runBlocking {
+            analyzer.generateBriefing(config, secret, "2026-12-18", messages, todos, stats, 1)
+        }
+        reply("""{"headline":"今日重点","summaryNotes":[{"messageId":1,"note":"确认","deadline":"今晚"},
+            {"messageId":2,"note":"臆造时间"},{"messageId":99,"note":"未知"}],"openTodos":[{}]}""")
+        val result = generateBriefing()
+        assertTrue(result.fromAi)
+        assertEquals(100L, result.promptTokens)
+        with(result.content) {
+            assertEquals("今日重点", headline)
+            assertEquals("确认", urgentItems.single().summaryNote)
+            assertNull(opportunityItems.single().summaryNote)
+            assertEquals("明天", upcomingDeadlines.single().deadline)
+            assertEquals("提交", openTodos.single().title)
+        }
+        assertEquals(result.content, BriefingCodec.decode(BriefingCodec.encode(result.content)))
+        assertNull(BriefingCodec.decode("{}"))
+        reply("""{"headline":"后天考试","summaryNotes":[]}""")
+        assertEquals(DailyBriefingGenerator.buildLocal("2026-12-18", messages, todos, stats, 1), generateBriefing().content)
+        reply("""{"headline":"$secret"}""")
+        assertThrows(AiException::class.java) { generateBriefing() }
+    }
+
+    @Test fun detachedTodoRemainsLocalEvenWithOtherEligibleItems() {
+        val local = BriefingTodoItem(7, "private task", PriorityLevel.P1, allowAi = false)
+        val hidden = BriefingInputItem(9, "private message", PriorityLevel.P0, allowAi = false)
+        val eligible = BriefingTodoItem(8, "确认", PriorityLevel.P0)
+        fun briefing(todos: List<BriefingTodoItem>) = runBlocking {
+            analyzer.generateBriefing(config, secret, "2026-12-18", listOf(hidden), todos, BriefingStats(), 1)
+        }
+        assertFalse(briefing(listOf(local)).fromAi)
+        assertEquals(0, server.requestCount)
+        reply("""{"headline":"private message","summaryNotes":[{"messageId":9,"note":"private"}]}""")
+        val result = briefing(listOf(local, eligible))
+        assertFalse(result.fromAi)
+        assertEquals(2, result.content.openTodos.size)
+        assertNull(result.content.urgentItems.single().summaryNote)
+        val payload = lastUserData().toString()
+        assertFalse(payload.contains(hidden.summary))
+        assertFalse(payload.contains(local.title))
+        assertTrue(payload.contains(eligible.title))
     }
 
     @Test fun connectionProbe() {

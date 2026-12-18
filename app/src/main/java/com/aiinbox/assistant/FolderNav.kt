@@ -39,10 +39,14 @@ sealed interface ManageRoute {
 
     data object AiModel : Page("model", "模型与密钥")
     data object AiBudget : Page("budget", "用量与预算")
+    data object BatchAndEscalation : Page("batch", "批量与进阶策略")
+    data object Corrections : Page("corrections", "纠错记录与偏好")
     data object ProfileAndKeywords : Page("profile", "画像与关键词")
     data object Sources : Page("sources", "采集来源")
     data object RulesHub : Page("rules", "外发与黑白名单")
     data object AlertsHub : Page("alerts", "弹窗与铃声提醒")
+    data object BriefingAndDnd : Page("briefing-dnd", "每日简报与勿扰")
+    data object TodoReminderSettings : Page("todo-reminders", "待办截止提醒")
     data object Appearance : Page("appearance", "外观与主题色")
     data object StatusOverview : Page("status", "运行状态与诊断")
     data object Storage : Page("storage", "存储与数据清理")
@@ -62,7 +66,8 @@ sealed interface ManageRoute {
 
     companion object {
         private val routes by lazy {
-            listOf(Root, AiModel, AiBudget, ProfileAndKeywords, Sources, RulesHub, AlertsHub,
+            listOf(Root, AiModel, AiBudget, BatchAndEscalation, Corrections, ProfileAndKeywords,
+                Sources, RulesHub, AlertsHub, BriefingAndDnd, TodoReminderSettings,
                 Appearance, StatusOverview, Storage, ProfileEditor, KeywordList, ChatRulesList,
                 RecentChats, AlertChannelDetail(PriorityLevel.P0), AlertChannelDetail(PriorityLevel.P1),
                 EventLogs, DiagnosticsExport).associateBy { it.key }

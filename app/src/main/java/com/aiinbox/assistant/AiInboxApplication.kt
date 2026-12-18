@@ -5,17 +5,22 @@ import android.content.Context
 import com.aiinbox.assistant.analysis.AnalysisCoordinator
 import com.aiinbox.assistant.notification.PriorityAlertNotifier
 import com.aiinbox.assistant.security.ApiKeyVault
+import com.aiinbox.assistant.work.DailyBriefingManager
+import com.aiinbox.assistant.work.TodoReminderRunner
+import com.aiinbox.assistant.work.WorkflowScheduler
 import com.aiinbox.core.ai.OpenAiCompatibleAnalyzer
 import com.aiinbox.core.contract.*
 import com.aiinbox.core.database.InboxRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
 
 class AiInboxApplication : Application() {
     val container by lazy { AppContainer(this) }
 
     override fun onCreate() {
         super.onCreate()
+        WorkflowScheduler.scheduleAll(this, container.ai)
         container.submit { container.coordinator.runRetentionCleanupIfNeeded() }
     }
 }
@@ -27,8 +32,11 @@ class AppContainer(context: Context) {
     val vault = ApiKeyVault(context)
     val analyzer = OpenAiCompatibleAnalyzer()
     val notifier = PriorityAlertNotifier(context)
-    val coordinator = AnalysisCoordinator(repository, ai, vault, analyzer, notifier)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val gate = Mutex()
+    val coordinator = AnalysisCoordinator(repository, ai, vault, analyzer, notifier, scope, gate)
+    val briefingManager = DailyBriefingManager(repository, ai, vault, analyzer, notifier, gate)
+    val todoReminderRunner = TodoReminderRunner(repository, ai, notifier, gate)
 
     fun submit(block: suspend InboxRepository.() -> Unit) = scope.launch {
         try {

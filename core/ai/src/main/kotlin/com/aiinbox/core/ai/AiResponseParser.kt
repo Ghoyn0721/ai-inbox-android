@@ -46,6 +46,37 @@ object AiResponseParser {
         throw AiException(AiError.INVALID_RESPONSE)
     }
 
+    fun parseBatch(content: String, bodiesById: Map<Long, String>): Map<Long, AiAnalysisResult> = try {
+        val items = extract(content).getValue("items").jsonArray.filterIsInstance<JsonObject>()
+        val grouped = items.groupBy { (it["messageId"] as? JsonPrimitive)?.longOrNull }
+        buildMap {
+            for ((id, body) in bodiesById) {
+                val item = grouped[id]?.singleOrNull() ?: continue
+                try {
+                    put(id, parse(item.toString(), body))
+                } catch (_: AiException) {
+                    // Missing, duplicate and malformed results fall back individually.
+                }
+            }
+        }
+    } catch (_: Exception) {
+        throw AiException(AiError.INVALID_RESPONSE)
+    }
+
+    fun parseBriefingEnhancement(content: String): Pair<String, Map<Long, String>> = try {
+        val obj = extract(content)
+        fun JsonElement?.phrase(limit: Int) = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?.trim()?.takeIf { it.length in 1..limit && it.none(Char::isISOControl) }
+        val notes = mutableMapOf<Long, String>()
+        for (item in (obj["summaryNotes"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()) {
+            val id = (item["messageId"] as? JsonPrimitive)?.longOrNull ?: continue
+            notes[id] = item["note"].phrase(80) ?: continue
+        }
+        obj["headline"].phrase(80).orEmpty() to notes
+    } catch (_: Exception) {
+        throw AiException(AiError.INVALID_RESPONSE)
+    }
+
     fun parse(content: String, body: String): AiAnalysisResult = try {
         val obj = extract(content.trim().removePrefix("```json").removeSuffix("```"))
         fun string(name: String) = obj[name]?.jsonPrimitive?.takeIf { it.isString }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.aiinbox.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.2.5-phase2"
+        versionCode = 8
+        versionName = "0.3.0-phase3"
     }
     buildFeatures {
         compose = true
@@ -36,6 +36,7 @@ dependencies {
     implementation(libs.compose.preview)
     implementation(libs.compose.icons)
     implementation(libs.core.ktx)
+    implementation(libs.work.runtime.ktx)
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)

@@ -1,6 +1,7 @@
 package com.aiinbox.assistant
 
 import android.content.Context
+import com.aiinbox.assistant.work.WorkflowScheduler
 import com.aiinbox.core.contract.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,7 +18,15 @@ data class AlertSoundSettings(
     fun version(level: PriorityLevel) = if (level == PriorityLevel.P0) p0ChannelVersion else p1ChannelVersion
 }
 
+data class DailyBriefingSettings(
+    val enabled: Boolean = true,
+    val hour: Int = 20,
+    val minute: Int = 30,
+    val notifyOnGenerate: Boolean = true
+)
+
 class AiPreferences(context: Context) {
+    private val app = context.applicationContext
     private val prefs = context.getSharedPreferences("ai_settings", Context.MODE_PRIVATE)
     private val defaults = AiConfig()
     private fun number(key: String, default: Double) = prefs.getString(key, null)?.toDoubleOrNull() ?: default
@@ -34,7 +43,11 @@ class AiPreferences(context: Context) {
         fallbackToLocalOnLimitOrError = prefs.getBoolean("fallback", true),
         notifyOnP0 = prefs.getBoolean("notify", true),
         notifyOnP1 = prefs.getBoolean("notifyP1", true),
-        alertVibrate = prefs.getBoolean("alertVibrate", true)
+        alertVibrate = prefs.getBoolean("alertVibrate", true),
+        batchAnalysisEnabled = prefs.getBoolean("batch", true),
+        batchWindowSeconds = prefs.getInt("batchWindow", defaults.batchWindowSeconds),
+        escalationModel = prefs.getString("escalation", "").orEmpty(),
+        escalationConfidenceThreshold = number("threshold", defaults.escalationConfidenceThreshold)
     ))
     private val policyState = MutableStateFlow(AiOutboundPolicy.valueOf(
         prefs.getString("policy", null) ?: AiOutboundPolicy.ALL_EXCEPT_BLACKLIST.name))
@@ -42,6 +55,42 @@ class AiPreferences(context: Context) {
     val config = configState.asStateFlow()
     val policy = policyState.asStateFlow()
     val retentionDays = retentionState.asStateFlow()
+
+    private val dndState = MutableStateFlow(DndSchedule(
+        prefs.getBoolean("dnd", false), prefs.getInt("startMinute", 1380),
+        prefs.getInt("endMinute", 450), prefs.getBoolean("allowP0", true)))
+    private val briefingState = MutableStateFlow(DailyBriefingSettings(
+        prefs.getBoolean("briefing", true), prefs.getInt("briefingHour", 20),
+        prefs.getInt("briefingMinute", 30), prefs.getBoolean("notifyBriefing", true)))
+    private val reminderState = MutableStateFlow(TodoReminderPolicy(
+        prefs.getBoolean("reminders", true), prefs.getInt("lead", 120),
+        prefs.getInt("cooldown", 60), prefs.getInt("maxReminders", 3)))
+    val dnd = dndState.asStateFlow()
+    val dailyBriefing = briefingState.asStateFlow()
+    val todoReminder = reminderState.asStateFlow()
+
+    fun saveDnd(value: DndSchedule) {
+        require(value.startMinute in 0..1439 && value.endMinute in 0..1439)
+        prefs.edit().putBoolean("dnd", value.enabled).putInt("startMinute", value.startMinute)
+            .putInt("endMinute", value.endMinute).putBoolean("allowP0", value.allowP0Breakthrough).apply()
+        dndState.value = value
+    }
+
+    fun saveDailyBriefing(value: DailyBriefingSettings) {
+        require(value.hour in 0..23 && value.minute in 0..59)
+        prefs.edit().putBoolean("briefing", value.enabled).putInt("briefingHour", value.hour)
+            .putInt("briefingMinute", value.minute).putBoolean("notifyBriefing", value.notifyOnGenerate).apply()
+        briefingState.value = value
+        WorkflowScheduler.scheduleBriefing(app, value)
+    }
+
+    fun saveTodoReminder(value: TodoReminderPolicy) {
+        require(value.leadMinutes >= 0 && value.repeatCooldownMinutes >= 0 && value.maxRemindCount >= 0)
+        prefs.edit().putBoolean("reminders", value.enabled).putInt("lead", value.leadMinutes)
+            .putInt("cooldown", value.repeatCooldownMinutes).putInt("maxReminders", value.maxRemindCount).apply()
+        reminderState.value = value
+        WorkflowScheduler.scheduleTodoReminders(app, value)
+    }
 
     private val themeState = MutableStateFlow(UiThemePreset.fromName(prefs.getString("uiThemePreset", null)))
     private val darkState = MutableStateFlow(UiDarkMode.fromName(prefs.getString("uiDarkMode", null)))
@@ -113,10 +162,13 @@ class AiPreferences(context: Context) {
                 .putInt("limit", dailyCallLimit).putString("budget", dailyBudgetUsd.toString())
                 .putString("input", inputPricePerMillionUsd.toString())
                 .putString("output", outputPricePerMillionUsd.toString())
+                .putBoolean("batch", batchAnalysisEnabled).putInt("batchWindow", batchWindowSeconds)
+                .putString("escalation", escalationModel.trim())
+                .putString("threshold", escalationConfidenceThreshold.toString())
                 .putBoolean("fallback", fallbackToLocalOnLimitOrError).putBoolean("notify", notifyOnP0)
                 .putBoolean("notifyP1", notifyOnP1).putBoolean("alertVibrate", alertVibrate).apply()
         }
-        configState.value = value
+        configState.value = value.copy(escalationModel = value.escalationModel.trim())
     }
 
     fun reset() {
@@ -127,6 +179,11 @@ class AiPreferences(context: Context) {
         useProfileState.value = true
         soundState.value = AlertSoundSettings()
         configState.value = defaults
+        dndState.value = DndSchedule()
+        briefingState.value = DailyBriefingSettings()
+        reminderState.value = TodoReminderPolicy()
+        WorkflowScheduler.scheduleBriefing(app, dailyBriefing.value)
+        WorkflowScheduler.scheduleTodoReminders(app, todoReminder.value)
         retentionState.value = 30
         policyState.value = AiOutboundPolicy.ALL_EXCEPT_BLACKLIST
     }

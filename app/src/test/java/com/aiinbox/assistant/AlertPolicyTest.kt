@@ -1,11 +1,14 @@
 package com.aiinbox.assistant
 
 import com.aiinbox.assistant.analysis.alertEvent
+import com.aiinbox.assistant.analysis.shouldEscalate
 import com.aiinbox.assistant.notification.PriorityAlertNotifier
+import com.aiinbox.assistant.work.WorkflowScheduler
 import com.aiinbox.core.contract.*
 import com.aiinbox.core.database.MessageAnalysisEntity
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.ZonedDateTime
 
 class AlertPolicyTest {
     private val config = AiConfig(enabled = true)
@@ -33,8 +36,32 @@ class AlertPolicyTest {
         for (priority in listOf("P2", "P3", null)) assertNull(item.copy(priority = priority).alertEvent(config))
     }
 
+    @Test fun dailyWorkUsesNextWallClockOccurrenceAcrossDstChanges() {
+        val settings = DailyBriefingSettings(hour = 2, minute = 30)
+        fun next(time: String) = WorkflowScheduler.nextBriefingAt(
+            ZonedDateTime.parse("${time}[America/New_York]"), settings).toLocalDateTime().toString()
+        assertEquals("2026-03-07T02:30", next("2026-03-07T02:29-05:00"))
+        assertEquals("2026-03-08T03:30", next("2026-03-07T02:30-05:00"))
+        assertEquals("2026-03-09T02:30", next("2026-03-08T03:31-04:00"))
+        assertEquals("2026-11-01T02:30", next("2026-10-31T23:00-04:00"))
+    }
+
+    @Test fun escalationRequiresDistinctModelAndLowConfidenceImportantResult() {
+        val result = AiAnalysisResult(PriorityLevel.P1, "", "", false, null, null, "", 0.64)
+        val enabled = config.copy(escalationModel = "review")
+        assertFalse(config.shouldEscalate(result, emptyList()))
+        assertFalse(config.copy(escalationModel = config.model).shouldEscalate(result, emptyList()))
+        assertTrue(enabled.shouldEscalate(result, emptyList()))
+        assertFalse(enabled.shouldEscalate(result.copy(isFallback = true), listOf("考试")))
+        assertFalse(enabled.shouldEscalate(result.copy(confidence = 0.65), emptyList()))
+        val low = result.copy(priority = PriorityLevel.P3)
+        assertFalse(enabled.shouldEscalate(low, emptyList()))
+        assertTrue(enabled.shouldEscalate(low, listOf("考试")))
+    }
+
     @Test fun alertChannelsExcludeLocalCaptureTest() {
-        for (id in listOf("p0_urgent_popup_v2", "p1_important_popup_v1", "p0_urgent_alerts")) {
+        for (id in listOf("p0_urgent_popup_v2", "p1_important_popup_v1", "p0_urgent_alerts",
+            "todo_deadline_reminders_v1", "daily_briefing_v1")) {
             assertTrue(PriorityAlertNotifier.isAlertChannel(id))
         }
         assertFalse(PriorityAlertNotifier.isAlertChannel("self_test_channel"))

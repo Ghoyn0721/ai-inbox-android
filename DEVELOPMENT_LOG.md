@@ -1,5 +1,16 @@
 # 开发日志
 
+## 2026-12-18（Phase 3 完整工作流 · 0.3.0-phase3，versionCode 8）
+
+- **Room v2 → v3 数据层升级**：新增 `todos`、`daily_briefings`、`user_corrections` 三张表与 `WorkflowDao`，编写显式 `MIGRATION_2_3`（无破坏性迁移），KSP 导出 `3.json`（`identityHash = 2850b7687e4cda5ac3be63a45555b602`）经逐列、逐索引、外键核对一致。
+- **待办中心与 WorkManager 截止提醒**：引入 `androidx.work:work-runtime-ktx:2.10.0`；在 `:core:contract` 实现保守截止时间解析器 `DeadlineParser`（严禁编造时间）与 `TodoReminderPolicy`（提前提醒窗口、重复提醒冷却、最大次数与延迟唤醒）；P0/P1 或需行动消息自动生成去重待办，支持手动增改、完成/重开、快捷延迟（+1h / 今晚 20:00 / 明早 09:00）与跳转原始消息；新增 `TodoReminderWorker`（15 分钟周期检查）与渠道 `todo_deadline_reminders_v1`。
+- **每日结构化信息简报与勿扰时段**：在 `:core:contract` 实现 7 分区 `DailyBriefingGenerator`（紧急、未完成待办、即将截止、考试与课程、机会、其他 P1/P2 参考信息、今日统计），在 `:core:ai` 实现 `BriefingCodec` 与 `OpenAiCompatibleAnalyzer.generateBriefing`（在本地结构化底稿上润色摘要与标题，严格禁止编造事项，且严守外发隐私策略）；新增 `DailyBriefingWorker`、`daily_briefing_v1` 渠道与 `DndSchedule` 勿扰策略（支持跨零点时段与 P0 紧急穿透开关）。
+- **用户纠错学习与分层降本**：支持在消息详情页一键纠正优先级并持久化至 `user_corrections`，最近偏好自动反馈至后续 AI 请求与本地降级；在 `AnalysisCoordinator` 实现普通消息短窗批量合并分析（≤ 5 条/次，`analyzeBatch`）与可选低置信度进阶模型复核（`escalationModel`），同时在异常响应场景下如实计入已上报 Token 用量。
+- **舒展留白 4 Tab 界面与 22 路由目录**：延续 `v0.2.5` 清爽扁平风格，底部导航演进为「简报 | 消息（保留左侧抽屉）| 待办 | 管理」；新增 `BriefingScreen.kt`、`TodosScreen.kt`、`WorkflowSettingsScreen.kt`，在「管理」新增 `批量与进阶策略`、`纠错记录与偏好`、`每日简报与勿扰`、`待办截止提醒` 四个目录页，并打通通知深链（消息 / 简报 / 待办）。
+- **主机验证**：完整 Gradle 构建与测试通过（含真实 WorkManager 依赖与 KSP Schema 生成，增量离线复编 `BUILD SUCCESSFUL in 1m 25s`，退出码 `0`，**0 Kotlin 编译警告**），单元测试 **70/70 通过**，静态安全扫描 0 命中；Debug APK `10,978,284` 字节（约 10.47 MB），SHA-256 `717fec6515963f0f689cf3521082647b6501c81487389c5513fb20f43d80c612`。真机升级迁移、后台 WorkManager 定时触发、勿扰静音与 4 Tab 交互手感留待真机实测。
+
+---
+
 ## 2026-12-18（Phase 2 AI 对话式留白排版与三级文件夹目录 · 0.2.5-phase2，versionCode 7）
 
 - **参考 AI 对话应用的信息架构减负**：将底部导航精简为「消息」与「管理」两栏；消息页移除顶部所有筛选芯片墙，新增类似 ChatGPT / Claude 手机端的左侧 `ModalNavigationDrawer` 文件夹抽屉（按「视图 / 按重要度 / 信息来源」折叠收纳），主页面仅保留顶部目录/搜索栏、一行今日概览与 3dp 比例细条，页面边距扩至 `20dp`、卡片间距扩至 `12dp`，彻底消除信息拥挤感。

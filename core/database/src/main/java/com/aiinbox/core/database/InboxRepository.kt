@@ -45,7 +45,7 @@ class InboxRepository(
     private val db: AppDatabase,
     private val parser: NotificationParser = WeChatWeComNotificationParser(),
     private val dedupe: MessageDeduplicator = MessageDeduplicator()
-) : AnalysisDao by db.analysis() {
+) : AnalysisDao by db.analysis(), WorkflowDao by db.workflow() {
     constructor(context: Context) : this(AppDatabase.getInstance(context))
 
     private val messages = db.messages()
@@ -120,7 +120,63 @@ class InboxRepository(
     suspend fun recordEvent(type: ListenerEventType, summary: String, packageName: String? = null, detail: String? = null) =
         db.withTransaction { log(type, summary, packageName, detail) }
 
+    suspend fun recentCorrectionHints(limit: Int = 8): List<UserCorrectionHint> =
+        getRecentCorrectionsSnapshot(limit.coerceAtLeast(0)).map {
+            UserCorrectionHint(it.conversationLabel, PriorityLevel.valueOf(it.newPriority),
+                it.previousPriority?.let(PriorityLevel::valueOf), SourceType.valueOf(it.sourceType))
+        }
+
+    suspend fun createManualTodo(title: String, priority: PriorityLevel = PriorityLevel.P1,
+        deadlineText: String? = null, deadlineAtMillis: Long? = null): Long {
+        require(title.isNotBlank())
+        val now = System.currentTimeMillis()
+        return upsertTodo(TodoEntity(title = title.trim(), priority = priority.name, isManual = true, createdAtMillis = now,
+            deadlineText = deadlineText, deadlineAtMillis = deadlineAtMillis ?: DeadlineParser.parseMillis(deadlineText, now)))
+    }
+
+    suspend fun createTodoFromMessage(messageId: Long): Long? = db.withTransaction {
+        val item = findMessageWithAnalysis(messageId) ?: return@withTransaction null
+        insertTodoIfAbsent(item.message, item.analysis)
+    }
+
+    suspend fun syncTodoFromAnalysis(item: MessageWithAnalysis, entity: MessageAnalysisEntity): Long? {
+        if (entity.priority !in setOf("P0", "P1") && !entity.actionRequired) return null
+        return db.withTransaction { insertTodoIfAbsent(item.message, entity) }
+    }
+
+    private suspend fun insertTodoIfAbsent(message: CapturedMessageEntity, analysis: MessageAnalysisEntity?): Long? {
+        if (findTodoBySourceMessageId(message.id) != null) return null
+        val deadline = analysis?.deadline?.takeIf { it.isNotBlank() && message.body.orEmpty().contains(it) }
+        val title = listOfNotNull(analysis?.suggestedAction, analysis?.summary, message.body, message.conversationLabel)
+            .firstOrNull { it.isNotBlank() }?.take(160) ?: "消息待办"
+        return upsertTodo(TodoEntity(sourceMessageId = message.id, title = title,
+            priority = analysis?.priority ?: "P1", deadlineText = deadline,
+            deadlineAtMillis = DeadlineParser.parseMillis(deadline, message.sourceMessageTimeMillis ?: message.receivedAtMillis),
+            createdAtMillis = System.currentTimeMillis()))
+    }
+
+    suspend fun saveCorrection(item: MessageWithAnalysis, priority: PriorityLevel, note: String?) = db.withTransaction {
+        val m = item.message
+        val now = System.currentTimeMillis()
+        insertCorrection(UserCorrectionEntity(messageId = m.id, sourceType = m.sourceType,
+            conversationLabel = m.conversationLabel, previousPriority = item.analysis?.priority,
+            newPriority = priority.name, note = note?.trim()?.takeIf { it.isNotBlank() }, createdAtMillis = now))
+        val reason = "用户纠正优先级"
+        val entity = (item.analysis ?: MessageAnalysisEntity(m.id, m.dedupeFingerprint,
+            AnalysisStatus.LOCAL_FALLBACK.name, now, isFallback = true)).copy(priority = priority.name, reason = reason)
+        if (item.analysis == null) upsertAnalysis(entity) else overrideAnalysisPriority(m.id, priority.name, reason)
+        log(USER_CORRECTED, reason, null, priority.name)
+        if (priority == PriorityLevel.P0 || priority == PriorityLevel.P1) syncTodoAndLog(item, entity)
+    }
+
+    suspend fun syncTodoAndLog(item: MessageWithAnalysis, entity: MessageAnalysisEntity) {
+        if (syncTodoFromAnalysis(item, entity) != null) recordEvent(TODO_AUTO_CREATED, "已自动创建待办")
+    }
+
     suspend fun clearAll() = db.withTransaction {
+        clearTodos()
+        clearBriefings()
+        clearCorrections()
         messages.deleteAll()
         events.deleteAll()
         clearUsage()

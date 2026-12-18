@@ -3,6 +3,10 @@ package com.aiinbox.assistant
 import android.os.Bundle
 import android.content.Intent
 import com.aiinbox.assistant.notification.PriorityAlertNotifier.Companion.EXTRA_OPEN_MESSAGE_ID
+import com.aiinbox.assistant.notification.PriorityAlertNotifier.Companion.EXTRA_OPEN_TAB
+import com.aiinbox.assistant.notification.PriorityAlertNotifier.Companion.EXTRA_OPEN_TODO_ID
+import com.aiinbox.assistant.notification.PriorityAlertNotifier.Companion.TAB_BRIEFING
+import com.aiinbox.assistant.notification.PriorityAlertNotifier.Companion.TAB_TODO
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -22,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
@@ -47,12 +53,26 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+internal data class NotificationDestination(val tab: Int, val messageId: Long? = null, val todoId: Long? = null) {
+    companion object {
+        fun fromExtras(messageId: Long, tab: String?, todoId: Long) = when {
+            messageId > 0 -> NotificationDestination(1, messageId = messageId)
+            tab == TAB_BRIEFING -> NotificationDestination(0)
+            tab == TAB_TODO -> NotificationDestination(2, todoId = todoId.takeIf { it > 0 })
+            else -> null
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
-    private var pendingMessage by mutableStateOf<Long?>(null)
+    private var pending by mutableStateOf<NotificationDestination?>(null)
 
     private fun handleIntent(intent: Intent) {
-        pendingMessage = intent.getLongExtra(EXTRA_OPEN_MESSAGE_ID, -1L).takeIf { it > 0 }
+        pending = NotificationDestination.fromExtras(intent.getLongExtra(EXTRA_OPEN_MESSAGE_ID, -1L),
+            intent.getStringExtra(EXTRA_OPEN_TAB), intent.getLongExtra(EXTRA_OPEN_TODO_ID, -1L))
         intent.removeExtra(EXTRA_OPEN_MESSAGE_ID)
+        intent.removeExtra(EXTRA_OPEN_TAB)
+        intent.removeExtra(EXTRA_OPEN_TODO_ID)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -84,7 +104,7 @@ class MainActivity : ComponentActivity() {
             val scheme = remember(preset, isDark) { buildColorScheme(preset, isDark) }
             CompositionLocalProvider(LocalIsDarkTheme provides isDark) {
                 MaterialTheme(colorScheme = scheme) {
-                    Inbox(pendingMessage, { pendingMessage = null })
+                    Inbox(pending, { pending = null })
                 }
             }
         }
@@ -103,7 +123,7 @@ internal fun RuntimeSnapshot.label() = when (connectionStatus) {
 }
 
 @Composable
-private fun Inbox(pending: Long?, consumed: () -> Unit, vm: UiViewModel = viewModel()) {
+private fun Inbox(pending: NotificationDestination?, consumed: () -> Unit, vm: UiViewModel = viewModel()) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -113,15 +133,24 @@ private fun Inbox(pending: Long?, consumed: () -> Unit, vm: UiViewModel = viewMo
     val scope = rememberCoroutineScope()
     fun manage(destination: ManageRoute) {
         routeKey = destination.key
-        tab = 1
+        tab = 3
         scope.launch { drawerState.close() }
     }
-    val tabs = listOf("消息" to Icons.Default.Email, "管理" to Icons.Default.Settings)
+    fun openMessage(id: Long) {
+        vm.selectedTodoId.value = null
+        vm.selected.value = id
+        tab = 1
+    }
+    val tabs = listOf("简报" to Icons.Default.Home, "消息" to Icons.Default.Email,
+        "待办" to Icons.Default.CheckCircle, "管理" to Icons.Default.Settings)
+    var briefingVisit by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(pending) {
         pending?.let {
-            tab = 0
+            tab = it.tab
+            if (tab == 0) briefingVisit++
             routeKey = route.reset().key
-            vm.selected.value = it
+            vm.selected.value = it.messageId
+            vm.selectedTodoId.value = it.todoId
             drawerState.snapTo(DrawerValue.Closed)
             consumed()
         }
@@ -139,27 +168,27 @@ private fun Inbox(pending: Long?, consumed: () -> Unit, vm: UiViewModel = viewMo
     }
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = tab == 0,
+        gesturesEnabled = tab == 1,
         drawerContent = {
             ModalDrawerSheet(modifier = Modifier.width(304.dp), drawerContainerColor = MaterialTheme.colorScheme.surface) {
                 MessageFolders(vm, close = { scope.launch { drawerState.close() } }, manage = ::manage)
             }
         }
     ) {
-        BackHandler(enabled = drawerState.isOpen || (tab == 1 && route != ManageRoute.Root)) {
+        BackHandler(enabled = drawerState.isOpen || (tab == 3 && route != ManageRoute.Root)) {
             if (drawerState.isOpen) scope.launch { drawerState.close() }
             else routeKey = route.pop().key
         }
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                if (tab == 0 || route == ManageRoute.Root) {
+                if (tab != 3 || route == ManageRoute.Root) {
                     Column {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                             tabs.forEachIndexed { index, (label, icon) ->
                                 NavigationBarItem(selected = tab == index, onClick = {
-                                    if (index == 1 && tab == 1) routeKey = route.reset().key
+                                    if (index == 3) routeKey = route.reset().key
                                     tab = index
                                 }, icon = { Icon(icon, null) }, label = { Text(label) })
                             }
@@ -169,11 +198,15 @@ private fun Inbox(pending: Long?, consumed: () -> Unit, vm: UiViewModel = viewMo
             }
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-                if (tab == 0) {
-                    Messages(vm, openDrawer = { scope.launch { drawerState.open() } },
+                when (tab) {
+                    0 -> key(briefingVisit) {
+                        BriefingScreen(vm, openMessage = ::openMessage, openTodos = { tab = 2 },
+                            openStatus = { manage(ManageRoute.StatusOverview) })
+                    }
+                    1 -> Messages(vm, openDrawer = { scope.launch { drawerState.open() } },
                         openStatus = { manage(ManageRoute.StatusOverview) })
-                } else {
-                    ManageHost(vm, route, onBack = { routeKey = route.pop().key },
+                    2 -> TodosScreen(vm, openMessage = ::openMessage)
+                    3 -> ManageHost(vm, route, onBack = { routeKey = route.pop().key },
                         open = { routeKey = route.push(it).key })
                 }
             }
@@ -196,6 +229,7 @@ private fun ManageHost(vm: UiViewModel, route: ManageRoute, onBack: () -> Unit, 
             when (page) {
                 ManageRoute.Root -> ManageRootScreen(vm, rootScroll, open)
                 ManageRoute.EventLogs -> EventLogs(vm)
+                ManageRoute.Corrections -> Corrections(vm)
                 else -> Column(Modifier.fillMaxWidth().verticalScroll(when (page) {
                     ManageRoute.StatusOverview -> statusScroll
                     ManageRoute.AlertsHub -> alertsScroll
@@ -205,6 +239,9 @@ private fun ManageHost(vm: UiViewModel, route: ManageRoute, onBack: () -> Unit, 
                     when (page) {
                         ManageRoute.AiModel -> AiModel(vm)
                         ManageRoute.AiBudget -> AiBudget(vm)
+                        ManageRoute.BatchAndEscalation -> BatchAndEscalation(vm)
+                        ManageRoute.BriefingAndDnd -> BriefingAndDnd(vm)
+                        ManageRoute.TodoReminderSettings -> TodoReminderSettings(vm)
                         ManageRoute.ProfileAndKeywords -> ProfileAndKeywords(vm, open)
                         ManageRoute.ProfileEditor -> ProfileEditor(vm)
                         ManageRoute.KeywordList -> KeywordList(vm)
@@ -218,7 +255,7 @@ private fun ManageHost(vm: UiViewModel, route: ManageRoute, onBack: () -> Unit, 
                         ManageRoute.StatusOverview -> StatusOverview(vm, open)
                         ManageRoute.DiagnosticsExport -> DiagnosticsExport(vm)
                         ManageRoute.Storage -> Storage(vm)
-                        ManageRoute.Root, ManageRoute.EventLogs -> Unit
+                        ManageRoute.Root, ManageRoute.EventLogs, ManageRoute.Corrections -> Unit
                     }
                 }
             }
@@ -242,16 +279,16 @@ internal fun FlatSectionLabel(text: String) {
 }
 
 @Composable
-internal fun <T> FlatSegments(options: List<Pair<T, String>>, current: T, select: (T) -> Unit) {
+internal fun <T> FlatSegments(options: List<Pair<T, String>>, current: T?, select: (T) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().selectableGroup().background(colors.surfaceContainer, RoundedCornerShape(10.dp))
+    Row(Modifier.fillMaxWidth().selectableGroup().background(colors.surfaceContainerLow, RoundedCornerShape(10.dp))
         .padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
         options.forEach { (value, label) ->
             val active = current == value
             Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
                 .background(if (active) colors.primaryContainer else Color.Transparent)
                 .selectable(active, role = Role.RadioButton, onClick = { select(value) })
-                .heightIn(min = 44.dp).padding(4.dp), contentAlignment = Alignment.Center) {
+                .heightIn(min = 56.dp).padding(4.dp), contentAlignment = Alignment.Center) {
                 Text(label, style = MaterialTheme.typography.labelLarge,
                     color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)

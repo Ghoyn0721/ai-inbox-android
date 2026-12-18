@@ -61,3 +61,49 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         db.execSQL("CREATE INDEX index_ai_usage_logs_dayKey ON ai_usage_logs (dayKey)")
     }
 }
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE todos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            sourceMessageId INTEGER,
+            isManual INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            priority TEXT NOT NULL,
+            status TEXT NOT NULL,
+            deadlineText TEXT,
+            deadlineAtMillis INTEGER,
+            snoozedUntilMillis INTEGER,
+            lastRemindedAtMillis INTEGER,
+            remindCount INTEGER NOT NULL,
+            createdAtMillis INTEGER NOT NULL,
+            updatedAtMillis INTEGER NOT NULL,
+            FOREIGN KEY(sourceMessageId) REFERENCES captured_messages(id) ON UPDATE NO ACTION ON DELETE SET NULL
+        )""")
+        db.execSQL("CREATE UNIQUE INDEX index_todos_sourceMessageId ON todos (sourceMessageId)")
+        db.execSQL("CREATE INDEX index_todos_status ON todos (status)")
+        db.execSQL("CREATE INDEX index_todos_deadlineAtMillis ON todos (deadlineAtMillis)")
+        db.execSQL("""CREATE TABLE daily_briefings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            briefingDate TEXT NOT NULL,
+            headline TEXT NOT NULL,
+            contentJson TEXT NOT NULL,
+            fromAi INTEGER NOT NULL,
+            generatedAtMillis INTEGER NOT NULL
+        )""")
+        db.execSQL("CREATE UNIQUE INDEX index_daily_briefings_briefingDate ON daily_briefings (briefingDate)")
+        db.execSQL("""CREATE TABLE user_corrections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            messageId INTEGER,
+            sourceType TEXT NOT NULL,
+            conversationLabel TEXT,
+            previousPriority TEXT,
+            newPriority TEXT NOT NULL,
+            note TEXT,
+            createdAtMillis INTEGER NOT NULL,
+            FOREIGN KEY(messageId) REFERENCES captured_messages(id) ON UPDATE NO ACTION ON DELETE SET NULL
+        )""")
+        db.execSQL("CREATE INDEX index_user_corrections_messageId ON user_corrections (messageId)")
+        db.execSQL("CREATE INDEX index_user_corrections_createdAtMillis ON user_corrections (createdAtMillis)")
+    }
+}

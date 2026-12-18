@@ -1,0 +1,92 @@
+package com.aiinbox.assistant.work
+
+import android.content.Context
+import androidx.work.*
+import com.aiinbox.assistant.AiInboxApplication
+import com.aiinbox.assistant.AiPreferences
+import com.aiinbox.assistant.DailyBriefingSettings
+import com.aiinbox.core.contract.TodoReminderPolicy
+import kotlinx.coroutines.CancellationException
+import java.time.Duration
+import java.time.ZonedDateTime
+import java.util.concurrent.TimeUnit
+
+class TodoReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = try {
+        (applicationContext as AiInboxApplication).container.todoReminderRunner.runOnce()
+        Result.success()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        Result.retry()
+    }
+}
+
+class DailyBriefingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val container = (applicationContext as AiInboxApplication).container
+        val settings = container.ai.dailyBriefing.value
+        if (!settings.enabled) return Result.success()
+        return try {
+            // Recompute local wall time each day, even if Android deferred yesterday's work.
+            val now = ZonedDateTime.now()
+            if (now.hour * 60 + now.minute >= settings.hour * 60 + settings.minute) {
+                container.briefingManager.generateToday(force = false)
+            }
+            WorkflowScheduler.scheduleNext(applicationContext, container.ai.dailyBriefing.value)
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+}
+
+object WorkflowScheduler {
+    private const val REMINDERS = "todo_reminders"
+    private const val BRIEFING = "daily_briefing"
+
+    fun scheduleAll(context: Context, prefs: AiPreferences) {
+        scheduleTodoReminders(context, prefs.todoReminder.value)
+        scheduleNext(context, prefs.dailyBriefing.value)
+    }
+
+    fun scheduleTodoReminders(context: Context, policy: TodoReminderPolicy) {
+        val manager = WorkManager.getInstance(context)
+        if (!policy.enabled) {
+            manager.cancelUniqueWork(REMINDERS)
+            return
+        }
+        val request = PeriodicWorkRequestBuilder<TodoReminderWorker>(15, TimeUnit.MINUTES).build()
+        manager.enqueueUniquePeriodicWork(REMINDERS, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    fun scheduleBriefing(context: Context, settings: DailyBriefingSettings) {
+        WorkManager.getInstance(context).cancelAllWorkByTag(BRIEFING)
+        scheduleNext(context, settings)
+    }
+
+    internal fun nextBriefingAt(now: ZonedDateTime, settings: DailyBriefingSettings): ZonedDateTime {
+        val target = now.toLocalDate().atTime(settings.hour, settings.minute)
+        val today = target.atZone(now.zone)
+        return if (today.isAfter(now)) today else target.plusDays(1).atZone(now.zone)
+    }
+
+    internal fun scheduleNext(context: Context, settings: DailyBriefingSettings) {
+        if (!settings.enabled) return
+        val now = ZonedDateTime.now()
+        val next = nextBriefingAt(now, settings)
+        val request = OneTimeWorkRequestBuilder<DailyBriefingWorker>()
+            .setInitialDelay(Duration.between(now, next).toMillis() + 1, TimeUnit.MILLISECONDS)
+            .addTag(BRIEFING).build()
+        WorkManager.getInstance(context).enqueueUniqueWork("${BRIEFING}_${next.toEpochSecond()}",
+            ExistingWorkPolicy.KEEP, request)
+    }
+
+    fun cancelAll(context: Context) {
+        val manager = WorkManager.getInstance(context)
+        manager.cancelUniqueWork(REMINDERS)
+        manager.cancelAllWorkByTag(BRIEFING)
+    }
+}

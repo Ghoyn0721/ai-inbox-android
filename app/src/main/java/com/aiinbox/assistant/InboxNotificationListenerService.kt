@@ -7,6 +7,7 @@ import com.aiinbox.assistant.analysis.LivePipelineState
 import com.aiinbox.assistant.analysis.LiveStage
 import com.aiinbox.core.contract.SourceType
 import com.aiinbox.assistant.notification.PriorityAlertNotifier
+import com.aiinbox.assistant.work.WorkflowScheduler
 import com.aiinbox.core.contract.ListenerEventType.*
 import com.aiinbox.core.contract.ParseOptions
 import java.lang.ref.WeakReference
@@ -144,6 +145,7 @@ class BootRebindReceiver : BroadcastReceiver() {
         var eventJob: Job? = null
         try {
             val container = (context.applicationContext as AiInboxApplication).container
+            WorkflowScheduler.scheduleAll(context, container.ai)
             ListenerRuntimeState.request(context, container, boot = true) { eventJob = it }
         } finally {
             // 请求失败也可能需要异步写入 ERROR。仅在未启动任务时立即结束广播。

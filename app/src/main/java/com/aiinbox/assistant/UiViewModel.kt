@@ -86,6 +86,103 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, started, TodayDashboardStats())
     val usage = today.flatMapLatest { repo.observeUsageStats(it.toLocalDate().toString()) }
         .stateIn(viewModelScope, started, AiUsageStats())
+    val openTodos = repo.observeTodosByStatus("OPEN").stateIn(viewModelScope, started, emptyList())
+    val snoozedTodos = repo.observeTodosByStatus("SNOOZED").stateIn(viewModelScope, started, emptyList())
+    val doneTodos = repo.observeTodosByStatus("DONE").stateIn(viewModelScope, started, emptyList())
+    val activeTodos = repo.observeActiveTodos().stateIn(viewModelScope, started, emptyList())
+    val selectedTodoId = MutableStateFlow<Long?>(null)
+    val latestBriefing = repo.observeLatestBriefing().stateIn(viewModelScope, started, null)
+    val recentBriefings = repo.observeRecentBriefings(14).stateIn(viewModelScope, started, emptyList())
+    val corrections = repo.observeRecentCorrections(100).stateIn(viewModelScope, started, emptyList())
+
+    private fun runIoAction(block: suspend () -> Unit) = runAction {
+        withContext(Dispatchers.IO) { block() }
+    }
+
+    fun generateBriefing(force: Boolean = true) = runIoAction {
+        container.briefingManager.generateToday(force)
+        notice("今日简报已更新")
+    }
+
+    fun checkTodoRemindersNow() = runIoAction {
+        val count = container.todoReminderRunner.runOnce()
+        notice("已检查待办提醒，新发送 $count 条")
+    }
+
+    suspend fun checkTodoExists(id: Long) {
+        if (repo.findTodoById(id) == null && selectedTodoId.compareAndSet(id, null)) notice("待办已删除")
+    }
+
+    fun createManualTodo(title: String, priority: PriorityLevel, deadlineText: String?) = runIoAction {
+        if (title.isBlank()) return@runIoAction notice("请填写待办标题")
+        repo.createManualTodo(title, priority, deadlineText)
+        notice("已加入待办")
+    }
+
+    fun createTodoFromMessage(messageId: Long) = runIoAction {
+        val id = repo.createTodoFromMessage(messageId)
+        notice(if (id == null) "该消息已在待办列表中" else "已加入待办")
+    }
+
+    fun updateTodo(todo: TodoEntity, title: String, priority: PriorityLevel, deadlineText: String?) = runIoAction {
+        if (title.isBlank()) return@runIoAction notice("请填写待办标题")
+        val current = repo.findTodoById(todo.id) ?: return@runIoAction notice("待办已删除")
+        repo.upsertTodo(current.copy(title = title.trim(), priority = priority.name, deadlineText = deadlineText,
+            deadlineAtMillis = DeadlineParser.parseMillis(deadlineText, todo.createdAtMillis),
+            updatedAtMillis = System.currentTimeMillis()))
+        notice("待办已更新")
+    }
+
+    fun toggleTodoDone(todo: TodoEntity) = runIoAction {
+        val now = System.currentTimeMillis()
+        if (todo.status == TodoStatus.DONE.name) repo.reopen(todo.id, now)
+        else {
+            repo.markDone(todo.id, now)
+            container.notifier.cancelTodo(todo.id)
+        }
+    }
+
+    fun snoozeTodo(todoId: Long, untilMillis: Long) = runIoAction {
+        val now = System.currentTimeMillis()
+        if (untilMillis <= now) return@runIoAction notice("请选择未来的时间")
+        repo.snooze(todoId, untilMillis, now)
+        container.notifier.cancelTodo(todoId)
+        notice("已延迟待办")
+    }
+
+    fun deleteTodo(todoId: Long) = runIoAction {
+        repo.deleteTodo(todoId)
+        container.notifier.cancelTodo(todoId)
+        notice("待办已删除")
+    }
+
+    fun correctPriority(messageId: Long, priority: PriorityLevel, note: String? = null) = runIoAction {
+        container.coordinator.applyUserCorrection(messageId, priority, note)
+        notice("已纠正为 ${priority.name}，后续将参考此偏好")
+    }
+
+    fun deleteCorrection(id: Long) = runIoAction { repo.deleteCorrection(id) }
+    fun clearCorrections() = runIoAction { repo.clearCorrections() }
+
+    fun saveBatchAndEscalation(enabled: Boolean, windowSeconds: Int, escalationModel: String, threshold: Double) =
+        runIoAction {
+            if (windowSeconds !in 3..60 || threshold !in 0.1..0.95 || escalationModel.any { it.isWhitespace() }) {
+                return@runIoAction notice("请检查批量窗口、置信度和模型名，模型名不能含空白")
+            }
+            val config = ai.config.value
+            if (escalationModel.isNotEmpty() && container.vault.hasApiKey()) {
+                val key = container.vault.getApiKey(config.baseUrl)
+                    ?: return@runIoAction notice("无法校验密钥，请先检查模型与密钥")
+                if (escalationModel.contains(key)) return@runIoAction notice("请勿将密钥填入模型名")
+            }
+            ai.save(config.copy(batchAnalysisEnabled = enabled, batchWindowSeconds = windowSeconds,
+                escalationModel = escalationModel, escalationConfidenceThreshold = threshold))
+            notice("批量与进阶策略已保存")
+        }
+
+    fun saveDnd(schedule: DndSchedule) = runIoAction { ai.saveDnd(schedule) }
+    fun saveDailyBriefing(settings: DailyBriefingSettings) = runIoAction { ai.saveDailyBriefing(settings) }
+    fun saveTodoReminder(policy: TodoReminderPolicy) = runIoAction { ai.saveTodoReminder(policy) }
 
     fun reanalyze(id: Long) = runAction {
         withContext(Dispatchers.IO) { container.coordinator.reanalyzeMessage(id) }
@@ -155,7 +252,7 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         val old = ai.config.value
         val saved = withContext(Dispatchers.IO) { vault.getApiKey(old.baseUrl) }
         if (listOfNotNull(saved, secret.takeIf { it.isNotBlank() }).any {
-                config.model.contains(it) || config.baseUrl.contains(it)
+                config.model.contains(it) || config.baseUrl.contains(it) || config.escalationModel.contains(it)
             }) {
             notice("请勿将密钥填入地址或模型名")
             return@runAction

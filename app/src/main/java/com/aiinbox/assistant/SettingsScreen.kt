@@ -11,6 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
@@ -54,6 +57,10 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
     val keywords by vm.keywords.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val rules by vm.chats.collectAsStateWithLifecycle()
+    val corrections by vm.corrections.collectAsStateWithLifecycle()
+    val daily by vm.ai.dailyBriefing.collectAsStateWithLifecycle()
+    val dnd by vm.ai.dnd.collectAsStateWithLifecycle()
+    val reminder by vm.ai.todoReminder.collectAsStateWithLifecycle()
     val usage by vm.usage.collectAsStateWithLifecycle()
     val permissions by vm.permissions.collectAsStateWithLifecycle()
     val runtime by ListenerRuntimeState.snapshot.collectAsStateWithLifecycle()
@@ -81,6 +88,13 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
             FolderRow(ManageRoute.ProfileAndKeywords.title,
                 "${if (profile.isBlank()) "未填写状态" else "已配置状态"} · ${keywords.size} 个关键词",
                 Icons.Default.Person) { open(ManageRoute.ProfileAndKeywords) }
+            FolderDivider()
+            FolderRow(ManageRoute.BatchAndEscalation.title,
+                "批量${if (saved.batchAnalysisEnabled) "开" else "关"} · ${saved.batchWindowSeconds}秒",
+                Icons.Default.Build) { open(ManageRoute.BatchAndEscalation) }
+            FolderDivider()
+            FolderRow(ManageRoute.Corrections.title, "已记录 ${corrections.size}${if (corrections.size == 100) "+" else ""} 条偏好",
+                Icons.Default.Edit) { open(ManageRoute.Corrections) }
         }
         FolderGroup("消息与提醒") {
             FolderRow(ManageRoute.Sources.title, "已开启 ${settings.enabledSourceCount} 项消息来源",
@@ -92,6 +106,14 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
             FolderRow(ManageRoute.AlertsHub.title,
                 "P0 ${if (saved.notifyOnP0) "开" else "关"} · P1 ${if (saved.notifyOnP1) "开" else "关"}",
                 Icons.Default.Notifications) { open(ManageRoute.AlertsHub) }
+            FolderDivider()
+            val schedule = if (daily.enabled) clockText(daily.hour * 60 + daily.minute) else "自动简报关"
+            FolderRow(ManageRoute.BriefingAndDnd.title, "$schedule · 勿扰${if (dnd.enabled) dnd.formatWindow() else "关"}",
+                Icons.Default.DateRange) { open(ManageRoute.BriefingAndDnd) }
+            FolderDivider()
+            FolderRow(ManageRoute.TodoReminderSettings.title, if (reminder.enabled)
+                "提前 ${durationText(reminder.leadMinutes)} · 最多 ${reminder.maxRemindCount} 次" else "提醒已关闭",
+                Icons.Default.CheckCircle) { open(ManageRoute.TodoReminderSettings) }
         }
         FolderGroup("外观与系统") {
             FolderRow(ManageRoute.Appearance.title, "${preset.label} · ${mode.label}",
@@ -369,7 +391,7 @@ internal fun Storage(vm: UiViewModel) {
         }
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空所有数据？") },
-        text = { Text("将删除消息、分析、用量、历史日志、导出缓存和密钥，重置规则与设置。系统授权及外部副本不受影响。") },
+        text = { Text("将删除消息、分析、待办、简报、纠错记录、用量、历史日志、导出缓存和密钥，重置规则与设置。系统授权及外部副本不受影响。") },
         confirmButton = { TextButton(onClick = {
             confirm = false
             vm.clear()

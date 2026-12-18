@@ -27,15 +27,76 @@ class OpenAiCompatibleAnalyzer : AiAnalyzer {
         }
     }
 
+    private data class Usage(val input: Long, val output: Long, val cost: Double)
+
+    private fun AiConfig.usage(json: JsonObject?): Usage {
+        fun tokens(key: String) = json?.get(key)?.jsonPrimitive?.longOrNull?.coerceAtLeast(0) ?: 0L
+        val input = tokens("prompt_tokens")
+        val output = tokens("completion_tokens")
+        val cost = (input * inputPricePerMillionUsd + output * outputPricePerMillionUsd) / 1e6
+        require(cost.isFinite())
+        return Usage(input, output, cost)
+    }
+
     override suspend fun analyze(config: AiConfig, apiKey: String, request: AiAnalysisRequest) =
         execute(config, apiKey, AiPromptBuilder.SYSTEM, AiPromptBuilder.user(request)) { content, usage ->
-            val input = usage?.get("prompt_tokens")?.jsonPrimitive?.longOrNull?.coerceAtLeast(0) ?: 0
-            val output = usage?.get("completion_tokens")?.jsonPrimitive?.longOrNull?.coerceAtLeast(0) ?: 0
-            val cost = (input * config.inputPricePerMillionUsd + output * config.outputPricePerMillionUsd) / 1e6
+            val (input, output, cost) = usage
             val analysis = AiResponseParser.parse(content, request.message.body.orEmpty())
-            require(!analysis.toString().contains(apiKey) && cost.isFinite())
+            require(!analysis.toString().contains(apiKey))
             analysis.copy(promptTokens = input, completionTokens = output, estimatedCostUsd = cost)
         }
+
+    override suspend fun analyzeBatch(config: AiConfig, apiKey: String, items: List<BatchAnalysisItem>): BatchAnalysisResult {
+        val bodies = items.associate { it.messageId to it.request.message.body.orEmpty() }
+        require(items.size in 1..5 && bodies.size == items.size)
+        return execute(config, apiKey, AiPromptBuilder.BATCH_SYSTEM, AiPromptBuilder.batchUser(items),
+            maxTokens = 512 * items.size + 64) { content, usage ->
+            val (input, output, cost) = usage
+            val parsed = AiResponseParser.parseBatch(content, bodies)
+            require(!parsed.toString().contains(apiKey))
+            // One provider bill. Divide evenly and distribute integer remainders in input order.
+            val count = parsed.size
+            fun share(tokens: Long, index: Int) = tokens / count + if (index < tokens % count) 1 else 0
+            val results = parsed.entries.mapIndexed { index, (id, result) ->
+                id to result.copy(promptTokens = share(input, index), completionTokens = share(output, index),
+                    estimatedCostUsd = cost / count)
+            }.toMap()
+            BatchAnalysisResult(results, input, output, cost)
+        }
+    }
+
+    override suspend fun generateBriefing(config: AiConfig, apiKey: String, dateKey: String,
+        messages: List<BriefingInputItem>, todos: List<BriefingTodoItem>, stats: BriefingStats,
+        nowMillis: Long): BriefingGenerationResult {
+        val base = DailyBriefingGenerator.buildLocal(dateKey, messages, todos, stats, nowMillis)
+        val allowedMessages = messages.filter { it.allowAi }
+        val allowedTodos = todos.filter { it.allowAi }
+        if (allowedMessages.isEmpty() && allowedTodos.isEmpty()) return BriefingGenerationResult(base, false)
+        val outbound = DailyBriefingGenerator.buildLocal(dateKey, allowedMessages, allowedTodos, stats, nowMillis)
+        val visible = AiPromptBuilder.briefingEntries(outbound)
+        val visibleIds = visible.filter { it.todoId == null }.mapTo(mutableSetOf()) { it.messageId }
+        return execute(config, apiKey, AiPromptBuilder.BRIEFING_SYSTEM, AiPromptBuilder.briefingUser(outbound),
+            maxTokens = 1536) { content, usage ->
+            val (input, output, cost) = usage
+            val (headline, notes) = AiResponseParser.parseBriefingEnhancement(content)
+            require(!headline.contains(apiKey) && !notes.toString().contains(apiKey))
+            fun List<BriefingEntry>.annotated() = map { entry ->
+                val note = notes[entry.messageId]
+                if (entry.todoId == null && entry.messageId in visibleIds && note != null &&
+                    entry.title.take(160).contains(note)) entry.copy(summaryNote = note)
+                else entry
+            }
+            val validHeadline = headline in setOf("今日重点", "今日回顾", "待办速览") ||
+                visible.any { it.title == headline }
+            val refined = with(base) {
+                copy(headline = if (validHeadline && headline.isNotBlank()) headline else base.headline,
+                    urgentItems = urgentItems.annotated(), upcomingDeadlines = upcomingDeadlines.annotated(),
+                    examAndCourseItems = examAndCourseItems.annotated(), opportunityItems = opportunityItems.annotated(),
+                    otherImportantItems = otherImportantItems.annotated())
+            }
+            BriefingGenerationResult(refined, refined != base, input, output, cost)
+        }
+    }
 
     override suspend fun generateKeywords(config: AiConfig, apiKey: String, statusProfile: String) =
         execute(config, apiKey, AiPromptBuilder.KEYWORD_SYSTEM, AiPromptBuilder.keywordUser(statusProfile)) { content, _ ->
@@ -52,7 +113,8 @@ class OpenAiCompatibleAnalyzer : AiAnalyzer {
 
     private suspend fun <T> execute(
         config: AiConfig, apiKey: String, system: String?, user: String,
-        parse: (String, JsonObject?) -> T
+        maxTokens: Int = if (system == null) 16 else 512,
+        parse: (String, Usage) -> T
     ): T = withContext(Dispatchers.IO) {
         try {
             val target = endpoint(config.baseUrl)
@@ -60,7 +122,7 @@ class OpenAiCompatibleAnalyzer : AiAnalyzer {
             val payload = buildJsonObject {
                 put("model", config.model)
                 put("temperature", 0)
-                put("max_tokens", if (system == null) 16 else 512)
+                put("max_tokens", maxTokens)
                 putJsonArray("messages") {
                     if (system != null) addJsonObject {
                         put("role", "system")
@@ -84,10 +146,18 @@ class OpenAiCompatibleAnalyzer : AiAnalyzer {
                         else -> AiError.INVALID_RESPONSE
                     })
                     val root = Json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
-                    val content = root.getValue("choices").jsonArray.first().jsonObject
-                        .getValue("message").jsonObject.getValue("content").jsonPrimitive
-                    require(content.isString && content.content.isNotBlank() && !content.content.contains(apiKey))
-                    parse(content.content, root["usage"] as? JsonObject)
+                    val usage = config.usage(root["usage"] as? JsonObject)
+                    try {
+                        val content = root.getValue("choices").jsonArray.first().jsonObject
+                            .getValue("message").jsonObject.getValue("content").jsonPrimitive
+                        require(content.isString && content.content.isNotBlank() && !content.content.contains(apiKey))
+                        parse(content.content, usage)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The provider can bill a malformed completion. Keep only numeric usage.
+                        throw AiException(AiError.INVALID_RESPONSE, usage.input, usage.output, usage.cost)
+                    }
                 }
         } catch (e: CancellationException) {
             throw e

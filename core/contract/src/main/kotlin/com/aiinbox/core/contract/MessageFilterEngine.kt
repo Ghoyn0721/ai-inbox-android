@@ -30,9 +30,12 @@ object MessageFilterEngine {
             isUrgentFastTrack = allowed || keywords.isNotEmpty() || message.chatType == ChatType.DIRECT)
     }
 
-    fun localFallbackAnalysis(message: NormalizedMessage, matchedKeywords: List<String>, reasonPrefix: String): AiAnalysisResult {
+    fun localFallbackAnalysis(message: NormalizedMessage, matchedKeywords: List<String>, reasonPrefix: String,
+        corrections: List<UserCorrectionHint> = emptyList()): AiAnalysisResult {
         val text = message.body.orEmpty().trim()
+        val hint = corrections.firstOrNull { it.matches(message) }
         val (priority, reason) = when {
+            hint != null -> hint.newPriority to "参考最近会话纠错"
             matchedKeywords.isNotEmpty() -> PriorityLevel.P1 to "命中重要关键词"
             message.chatType == ChatType.DIRECT -> {
                 val email = message.sourceType == SourceType.QQ_MAIL || message.sourceType == SourceType.GMAIL
