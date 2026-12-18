@@ -1,8 +1,43 @@
 # 测试报告
 
-> **当前状态（2026-12-18，0.2.4-phase2 · versionCode 6）** 主机全量 Gradle 构建通过，**52/52 项 JVM 单元测试通过**，零 Kotlin 编译警告，Room 保持 v2（无表结构变更），权限无新增，静态隐私扫描 0 泄漏命中。0.2.4 扁平精简 UI、6 套主题色与浅/深切换留待真机实测体验。
+> **当前状态（2026-12-18，0.2.5-phase2 · versionCode 7）** 主机全量 Gradle 构建通过，**56/56 项 JVM 单元测试通过**，零 Kotlin 编译警告，Room 保持 v2（无表结构变更），权限无新增，静态隐私扫描 0 泄漏命中。0.2.5 AI 对话式左侧文件夹抽屉与三级设置目录留待真机实测体验。
 
-## Phase 2.4 主机构建与测试（0.2.4-phase2，versionCode 6）
+## Phase 2.5 主机构建与测试（0.2.5-phase2，versionCode 7）
+
+执行命令：
+
+```text
+gradle.bat --no-daemon --offline --init-script <temp-aliyun-init.gradle> :core:contract:test :core:ai:test :core:database:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --stacktrace
+```
+
+构建结果：`BUILD SUCCESSFUL in 6m 5s`（`74 actionable tasks: 18 executed, 56 up-to-date`），退出码 `0`，**Kotlin 编译警告为 0**。
+
+| 测试类或任务 | 结果 |
+|---|---|
+| `com.aiinbox.core.contract.ParserTest` | 18/18 通过 |
+| `com.aiinbox.core.contract.MessageDeduplicatorTest` | 4/4 通过 |
+| `com.aiinbox.core.contract.MessageFilterEngineTest` | 6/6 通过 |
+| `com.aiinbox.core.contract.StatusKeywordPresetsTest` | 3/3 通过 |
+| `com.aiinbox.core.ai.OpenAiCompatibleAnalyzerTest` | 11/11 通过 |
+| `com.aiinbox.assistant.DiagnosticExporterTest` | 4/4 通过 |
+| `com.aiinbox.assistant.AlertPolicyTest` | 3/3 通过 |
+| `com.aiinbox.assistant.UiThemePresetTest` | 3/3 通过 |
+| `com.aiinbox.assistant.FolderNavTest` | 4/4 通过 |
+| `:core:database:testDebugUnitTest` | NO-SOURCE |
+
+共 **56/56 通过**，失败 0，错误 0，跳过 0。
+
+| 0.2.5 产物与审计 | 结果 |
+|---|---|
+| 路径 | `app/build/outputs/apk/debug/app-debug.apk` |
+| 大小 | 10,153,834 字节（约 9.68 MB） |
+| SHA-256 | `354d84259fd68823334d5adf9dd4fced09fef271be37a80552d1d4afbe83d94d` |
+| `aapt2 dump badging` | `com.aiinbox.assistant` · `versionCode=7` · `versionName=0.2.5-phase2` · `targetSdk=35` |
+| `aapt2 dump permissions` | `INTERNET`、`ACCESS_NETWORK_STATE`、`RECEIVE_BOOT_COMPLETED`、`POST_NOTIFICATIONS`、`VIBRATE` 及 AndroidX `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`（零新增权限） |
+
+---
+
+## Phase 2.4 主机构建与测试（0.2.4-phase2，versionCode 6，历史基线）
 
 执行命令：
 

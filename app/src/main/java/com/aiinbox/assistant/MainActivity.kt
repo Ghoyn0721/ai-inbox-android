@@ -4,18 +4,26 @@ import android.os.Bundle
 import android.content.Intent
 import com.aiinbox.assistant.notification.PriorityAlertNotifier.Companion.EXTRA_OPEN_MESSAGE_ID
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,10 +35,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -77,7 +84,7 @@ class MainActivity : ComponentActivity() {
             val scheme = remember(preset, isDark) { buildColorScheme(preset, isDark) }
             CompositionLocalProvider(LocalIsDarkTheme provides isDark) {
                 MaterialTheme(colorScheme = scheme) {
-                    Inbox(pendingMessage, { pendingMessage = null }, preset, mode)
+                    Inbox(pendingMessage, { pendingMessage = null })
                 }
             }
         }
@@ -95,35 +102,30 @@ internal fun RuntimeSnapshot.label() = when (connectionStatus) {
     ConnectionStatus.UNKNOWN -> "等待连接"
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Inbox(
-    pending: Long?, consumed: () -> Unit, preset: UiThemePreset, mode: UiDarkMode,
-    vm: UiViewModel = viewModel()
-) {
-    var appearanceOpen by rememberSaveable { mutableStateOf(false) }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
-    val query by vm.query.collectAsStateWithLifecycle()
-    val searching = searchOpen || query.isNotEmpty()
-    fun closeSearch() {
-        searchOpen = false
-        vm.query.value = ""
-    }
+private fun Inbox(pending: Long?, consumed: () -> Unit, vm: UiViewModel = viewModel()) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("消息" to Icons.Default.Email, "规则" to Icons.AutoMirrored.Filled.List,
-        "设置" to Icons.Default.Settings, "状态" to Icons.Default.Info)
+    var routeKey by rememberSaveable { mutableStateOf(ManageRoute.Root.key) }
+    val route = ManageRoute.fromKey(routeKey)
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    fun manage(destination: ManageRoute) {
+        routeKey = destination.key
+        tab = 1
+        scope.launch { drawerState.close() }
+    }
+    val tabs = listOf("消息" to Icons.Default.Email, "管理" to Icons.Default.Settings)
     LaunchedEffect(pending) {
         pending?.let {
-            appearanceOpen = false
             tab = 0
+            routeKey = route.reset().key
             vm.selected.value = it
+            drawerState.snapTo(DrawerValue.Closed)
             consumed()
         }
     }
-    val permissions by vm.permissions.collectAsStateWithLifecycle()
-    val runtime by ListenerRuntimeState.snapshot.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
     LaunchedEffect(vm) {
         vm.feedback.collect { event ->
@@ -135,57 +137,90 @@ private fun Inbox(
             }
         }
     }
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            Column {
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                    tabs.forEachIndexed { index, pair ->
-                        NavigationBarItem(selected = tab == index, onClick = { tab = index },
-                            icon = { Icon(pair.second, null) }, label = { Text(pair.first) })
-                    }
-                }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = tab == 0,
+        drawerContent = {
+            ModalDrawerSheet(modifier = Modifier.width(304.dp), drawerContainerColor = MaterialTheme.colorScheme.surface) {
+                MessageFolders(vm, close = { scope.launch { drawerState.close() } }, manage = ::manage)
             }
         }
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
-            .padding(horizontal = 16.dp)) {
-            Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tabs[tab].first, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Row(Modifier.weight(1f).padding(start = 10.dp)) {
-                    if (tab == 0) {
-                        val enabled by vm.settings.collectAsStateWithLifecycle()
-                        val count = listOf(enabled.captureWeChat, enabled.captureWeCom, enabled.captureQq,
-                            enabled.captureQqMail, enabled.captureGmail, enabled.captureSelfTest).count { it }
-                        ListeningPill(permissions.access, runtime.connectionStatus, count) { tab = 3 }
-                    }
-                }
-                IconButton(onClick = { appearanceOpen = true }) {
-                    Box(Modifier.size(20.dp).border(1.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                        .padding(3.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
-                        .semantics { contentDescription = "切换外观与主题，当前${preset.label}" })
-                }
-                if (tab == 0) {
-                    IconButton(onClick = { if (searching) closeSearch() else searchOpen = true }) {
-                        Icon(Icons.Default.Search, if (searching) "关闭搜索" else "搜索消息")
+    ) {
+        BackHandler(enabled = drawerState.isOpen || (tab == 1 && route != ManageRoute.Root)) {
+            if (drawerState.isOpen) scope.launch { drawerState.close() }
+            else routeKey = route.pop().key
+        }
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                if (tab == 0 || route == ManageRoute.Root) {
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                            tabs.forEachIndexed { index, (label, icon) ->
+                                NavigationBarItem(selected = tab == index, onClick = {
+                                    if (index == 1 && tab == 1) routeKey = route.reset().key
+                                    tab = index
+                                }, icon = { Icon(icon, null) }, label = { Text(label) })
+                            }
+                        }
                     }
                 }
             }
-            when (tab) {
-                0 -> Messages(vm, searching, ::closeSearch)
-                1 -> RulesScreen(vm)
-                2 -> SettingsScreen(vm)
-                else -> Status(vm, permissions, runtime)
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+                if (tab == 0) {
+                    Messages(vm, openDrawer = { scope.launch { drawerState.open() } },
+                        openStatus = { manage(ManageRoute.StatusOverview) })
+                } else {
+                    ManageHost(vm, route, onBack = { routeKey = route.pop().key },
+                        open = { routeKey = route.push(it).key })
+                }
             }
         }
     }
-    if (appearanceOpen) {
-        ModalBottomSheet(onDismissRequest = { appearanceOpen = false }, containerColor = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("外观与主题", style = MaterialTheme.typography.titleMedium)
-                FlatAppearancePicker(preset, mode, vm.ai::setThemePreset, vm.ai::setDarkMode)
+}
+
+@Composable
+private fun ManageHost(vm: UiViewModel, route: ManageRoute, onBack: () -> Unit, open: (ManageRoute) -> Unit) {
+    val rootScroll = rememberScrollState()
+    val statusScroll = rememberScrollState()
+    val alertsScroll = rememberScrollState()
+    AnimatedContent(route, transitionSpec = {
+        val forward = targetState.parent == initialState
+        (fadeIn(tween(180)) + slideInHorizontally(tween(180)) { if (forward) it / 10 else -it / 10 })
+            .togetherWith(fadeOut(tween(100)))
+    }, label = "管理目录") { page ->
+        Column(Modifier.fillMaxSize()) {
+            if (page != ManageRoute.Root) SubPageHeader(page, onBack)
+            when (page) {
+                ManageRoute.Root -> ManageRootScreen(vm, rootScroll, open)
+                ManageRoute.EventLogs -> EventLogs(vm)
+                else -> Column(Modifier.fillMaxWidth().verticalScroll(when (page) {
+                    ManageRoute.StatusOverview -> statusScroll
+                    ManageRoute.AlertsHub -> alertsScroll
+                    else -> rememberScrollState()
+                })
+                    .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    when (page) {
+                        ManageRoute.AiModel -> AiModel(vm)
+                        ManageRoute.AiBudget -> AiBudget(vm)
+                        ManageRoute.ProfileAndKeywords -> ProfileAndKeywords(vm, open)
+                        ManageRoute.ProfileEditor -> ProfileEditor(vm)
+                        ManageRoute.KeywordList -> KeywordList(vm)
+                        ManageRoute.Sources -> Sources(vm)
+                        ManageRoute.RulesHub -> RulesHub(vm, open)
+                        ManageRoute.ChatRulesList -> ChatRulesList(vm)
+                        ManageRoute.RecentChats -> RecentChats(vm)
+                        ManageRoute.AlertsHub -> AlertsHub(vm, open)
+                        is ManageRoute.AlertChannelDetail -> AlertChannelDetail(vm, page.priority)
+                        ManageRoute.Appearance -> Appearance(vm)
+                        ManageRoute.StatusOverview -> StatusOverview(vm, open)
+                        ManageRoute.DiagnosticsExport -> DiagnosticsExport(vm)
+                        ManageRoute.Storage -> Storage(vm)
+                        ManageRoute.Root, ManageRoute.EventLogs -> Unit
+                    }
+                }
             }
         }
     }
@@ -193,10 +228,10 @@ private fun Inbox(
 
 @Composable
 internal fun Panel(block: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+    Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 0.dp, shadowElevation = 0.dp) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = block)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = block)
     }
 }
 
@@ -204,22 +239,6 @@ internal fun Panel(block: @Composable ColumnScope.() -> Unit) {
 internal fun FlatSectionLabel(text: String) {
     Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontWeight = FontWeight.SemiBold)
-}
-
-@Composable
-internal fun ExpandHeader(title: String, expanded: Boolean, summary: String? = null, toggle: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button, onClick = toggle),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            summary?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-            if (expanded) "收起" else "展开", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
 }
 
 @Composable
@@ -232,7 +251,7 @@ internal fun <T> FlatSegments(options: List<Pair<T, String>>, current: T, select
             Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
                 .background(if (active) colors.primaryContainer else Color.Transparent)
                 .selectable(active, role = Role.RadioButton, onClick = { select(value) })
-                .heightIn(min = 36.dp).padding(4.dp), contentAlignment = Alignment.Center) {
+                .heightIn(min = 44.dp).padding(4.dp), contentAlignment = Alignment.Center) {
                 Text(label, style = MaterialTheme.typography.labelLarge,
                     color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
@@ -269,34 +288,4 @@ internal fun FlatAppearancePicker(
 @Composable
 internal fun Caption(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-internal fun Logs(vm: UiViewModel) {
-    val stats by vm.stats.collectAsStateWithLifecycle()
-    val events by vm.events.collectAsStateWithLifecycle()
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item {
-            Panel {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                    listOf("已捕获" to stats.totalCount, "已去重" to stats.totalDuplicates,
-                        "不完整" to stats.incompleteCount).forEach { (name, value) ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(value.toString(), style = MaterialTheme.typography.titleLarge)
-                            Caption(name)
-                        }
-                    }
-                }
-            }
-        }
-        if (events.isEmpty()) item { Caption("暂无监听事件") }
-        items(events, key = { it.id }) { e ->
-            Panel {
-                Caption("${time(e.createdAtMillis)}  ·  ${e.eventType}")
-                Text(e.summary)
-                e.packageName?.let { Caption(it) }
-                e.detail?.let { Caption(it) }
-            }
-        }
-    }
 }

@@ -1,18 +1,22 @@
 package com.aiinbox.assistant
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
@@ -21,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.aiinbox.assistant.analysis.LivePipelineState
@@ -70,12 +73,7 @@ internal fun ListeningPill(access: Boolean, status: ConnectionStatus, sources: I
         .clickable(role = Role.Button, onClickLabel = "查看运行状态", onClick = openStatus)) {
         Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            val pulse = if (connected) {
-                rememberInfiniteTransition(label = "监听状态").animateFloat(
-                    initialValue = 0.42f, targetValue = 1f,
-                    animationSpec = infiniteRepeatable(tween(1350), RepeatMode.Reverse), label = "监听指示灯")
-            } else null
-            Box(Modifier.size(8.dp).graphicsLayer { alpha = pulse?.value ?: 1f }.background(tint, CircleShape))
+            Box(Modifier.size(8.dp).background(tint, CircleShape))
             Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -84,15 +82,14 @@ internal fun ListeningPill(access: Boolean, status: ConnectionStatus, sources: I
 @Composable
 private fun LiveStrip() {
     val banner by LivePipelineState.banner.collectAsStateWithLifecycle()
-    AnimatedVisibility(visible = banner != null) {
-        val event = banner ?: return@AnimatedVisibility
+    val active = banner?.takeUnless { it.stage == LiveStage.DONE }
+    AnimatedVisibility(visible = active != null) {
+        val event = active ?: return@AnimatedVisibility
         Surface(onClick = LivePipelineState::dismiss, color = MaterialTheme.colorScheme.secondaryContainer,
             shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(bottom = 8.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (event.stage != LiveStage.DONE) {
-                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-                }
+                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
                 Text("${sourceName(event.sourceType)} · ${event.title} · ${event.detail}", Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("关闭", style = MaterialTheme.typography.labelSmall)
@@ -102,195 +99,241 @@ private fun LiveStrip() {
 }
 
 @Composable
-private fun TodaySummary(stats: TodayDashboardStats, onFocus: () -> Unit) {
+private fun TodaySummary(stats: TodayDashboardStats, access: Boolean, onClick: () -> Unit) {
     val total = stats.todayTotal
     val noise = if (total == 0L) 0 else ((stats.todayP3 + stats.todaySkipped) * 100.0 / total).roundToInt()
     val colors = MaterialTheme.colorScheme
     val number = SpanStyle(color = colors.onSurface, fontWeight = FontWeight.Bold)
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
-        color = colors.surface, border = BorderStroke(1.dp, colors.outlineVariant)) {
-        Column {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(buildAnnotatedString {
-                    append("今日 ")
-                    withStyle(number) { append("$total") }
-                    append("  ·  滤噪 ")
-                    withStyle(number) { append("$noise%") }
-                }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                Text("待关注 ${stats.todayP0 + stats.todayP1}",
-                    Modifier.clip(RoundedCornerShape(8.dp)).background(colors.primaryContainer)
-                        .clickable(role = Role.Button, onClickLabel = "查看全部来源的重点消息", onClick = onFocus)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                    color = colors.onPrimaryContainer)
-            }
-            val counts = listOf(stats.todayP0, stats.todayP1, stats.todayP2, stats.todayP3 + stats.todayOther)
-            Row(Modifier.fillMaxWidth().height(4.dp).background(colors.surfaceVariant).semantics {
-                contentDescription = "今日共 $total 条，P0 紧急 ${stats.todayP0}，P1 重要 ${stats.todayP1}，" +
-                    "P2 参考 ${stats.todayP2}，P3 闲聊 ${stats.todayP3}，其他 ${stats.todayOther}"
-            }) {
-                counts.forEachIndexed { index, count ->
-                    if (count > 0) {
-                        val color = priorityDisplay(levels[index]).accent
-                        Box(Modifier.weight(count.toFloat()).fillMaxHeight()
-                            .background(if (index == 3) color.copy(alpha = 0.45f) else color))
-                    }
+    Column {
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(buildAnnotatedString {
+                append("今日 ")
+                withStyle(number) { append("$total") }
+                append(" 条 · 滤噪 ")
+                withStyle(number) { append("$noise%") }
+            }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (access) "待关注 ${stats.todayP0 + stats.todayP1}" else "监听未授权",
+                Modifier.clickable(role = Role.Button, onClick = onClick).padding(vertical = 4.dp),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                color = if (access) colors.primary else priorityDisplay("P0").foreground)
+        }
+        val counts = listOf(stats.todayP0, stats.todayP1, stats.todayP2, stats.todayP3 + stats.todayOther)
+        Row(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(colors.surfaceVariant).semantics {
+            contentDescription = "今日共 $total 条，P0 紧急 ${stats.todayP0}，P1 重要 ${stats.todayP1}，" +
+                "P2 参考 ${stats.todayP2}，P3 闲聊 ${stats.todayP3}，其他 ${stats.todayOther}"
+        }) {
+            counts.forEachIndexed { index, count ->
+                if (count > 0) {
+                    val color = priorityDisplay(levels[index]).accent
+                    Box(Modifier.weight(count.toFloat()).fillMaxHeight()
+                        .background(if (index == 3) color.copy(alpha = 0.45f) else color))
                 }
             }
         }
     }
 }
 
+private enum class InboxFolder(val title: String, val filter: PriorityFilter = PriorityFilter.ALL) {
+    FOCUS("重点关注"), ALL("全部消息"), GROUPED("按重要度分组"), PENDING("待处理 / 异常", PriorityFilter.PENDING),
+    P0("P0 紧急", PriorityFilter.P0), P1("P1 重要", PriorityFilter.P1),
+    P2("P2 参考", PriorityFilter.P2), P3("P3 闲聊", PriorityFilter.P3)
+}
+
 @Composable
-private fun ViewPill(label: String, active: Boolean, count: Long = 0, urgent: Boolean = false, click: () -> Unit) {
+private fun UiViewModel.currentFolder(): InboxFolder {
+    val priority by priorityFilter.collectAsStateWithLifecycle()
+    val grouped by groupByPriority.collectAsStateWithLifecycle()
+    val focus by focusMode.collectAsStateWithLifecycle()
+    return when {
+        priority != PriorityFilter.ALL -> InboxFolder.entries.first { it.filter == priority }
+        grouped -> InboxFolder.GROUPED
+        focus -> InboxFolder.FOCUS
+        else -> InboxFolder.ALL
+    }
+}
+
+private fun UiViewModel.selectFolder(folder: InboxFolder) {
+    focusMode.value = folder == InboxFolder.FOCUS
+    groupByPriority.value = folder == InboxFolder.GROUPED
+    priorityFilter.value = folder.filter
+}
+
+@Composable
+private fun DrawerEntry(
+    label: String, active: Boolean, count: Long? = null, dot: Color? = null, check: Boolean = false,
+    click: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
-    val crimson = priorityDisplay("P0")
-    val fill = when {
-        active && urgent -> crimson.foreground
-        active -> colors.primary
-        urgent -> crimson.background
-        else -> colors.surfaceContainer
-    }
-    val ink = when {
-        active && urgent -> crimson.background
-        active -> colors.onPrimary
-        urgent -> crimson.foreground
-        else -> colors.onSurfaceVariant
-    }
-    Box(Modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).background(fill)
-        .selectable(active, role = Role.Tab, onClick = click).padding(horizontal = 11.dp),
-        contentAlignment = Alignment.Center) {
-        Text(if (count > 0) "$label $count" else label, color = ink, style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        .background(if (active) colors.primaryContainer else Color.Transparent)
+        .selectable(active, role = Role.RadioButton, onClick = click)
+        .heightIn(min = 56.dp).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (dot != null) Box(Modifier.size(9.dp).background(dot, CircleShape))
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (active) colors.onPrimaryContainer else colors.onSurface)
+        if (count != null) Caption(count.toString())
+        if (check && active) Icon(Icons.Default.Check, "已选", Modifier.size(18.dp), tint = colors.primary)
     }
 }
 
 @Composable
-private fun SourceAndGrouping(source: SourceFilter, grouped: Boolean, onSource: (SourceFilter) -> Unit,
-    toggleGrouping: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(8.dp)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f, fill = false)) {
-                Row(Modifier.height(32.dp).clip(shape).background(colors.surfaceContainer)
-                    .clickable(role = Role.Button) { open = true }.padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("来源 · ${source.label}", Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
-                }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = colors.surface) {
-                    SourceFilter.entries.forEach { option ->
-                        DropdownMenuItem(text = { Text(option.label) }, onClick = {
-                            open = false
-                            onSource(option)
-                        }, trailingIcon = {
-                            if (option == source) Icon(Icons.Default.Check, "已选", tint = colors.primary)
-                        })
-                    }
-                }
-            }
-            if (source != SourceFilter.ALL) {
-                Icon(Icons.Default.Close, "清除来源筛选", Modifier.size(32.dp).clip(CircleShape)
-                    .clickable(role = Role.Button) { onSource(SourceFilter.ALL) }.padding(7.dp),
-                    tint = colors.onSurfaceVariant)
-            }
-        }
-        Spacer(Modifier.width(6.dp))
-        Row(Modifier.height(32.dp).clip(shape)
-            .background(if (grouped) colors.primaryContainer else colors.surfaceContainer)
-            .toggleable(grouped, role = Role.Switch) { toggleGrouping() }.padding(horizontal = 9.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (grouped) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = colors.onPrimaryContainer)
-            Text("按重要度分组", style = MaterialTheme.typography.labelMedium,
-                color = if (grouped) colors.onPrimaryContainer else colors.onSurfaceVariant)
-        }
+private fun DrawerSection(title: String, content: @Composable () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(true) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { expanded = !expanded }
+        .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlatSectionLabel(title)
+        Spacer(Modifier.weight(1f))
+        Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            if (expanded) "收起" else "展开", tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    AnimatedVisibility(expanded) { Column(Modifier.selectableGroup()) { content() } }
 }
 
 @Composable
-internal fun Messages(vm: UiViewModel, searching: Boolean, closeSearch: () -> Unit) {
-    val priority by vm.priorityFilter.collectAsStateWithLifecycle()
-    val source by vm.sourceFilter.collectAsStateWithLifecycle()
+internal fun ColumnScope.MessageFolders(vm: UiViewModel, close: () -> Unit, manage: (ManageRoute) -> Unit) {
+    val permissions by vm.permissions.collectAsStateWithLifecycle()
+    val runtime by ListenerRuntimeState.snapshot.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val counts by vm.priorityCounts.collectAsStateWithLifecycle()
-    val grouped by vm.groupByPriority.collectAsStateWithLifecycle()
-    val focusMode by vm.focusMode.collectAsStateWithLifecycle()
+    val source by vm.sourceFilter.collectAsStateWithLifecycle()
+    val current = vm.currentFolder()
+    fun select(folder: InboxFolder) {
+        vm.selectFolder(folder)
+        close()
+    }
+
+    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("消息收件箱", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        ListeningPill(permissions.access, runtime.connectionStatus, settings.enabledSourceCount) {
+            manage(ManageRoute.StatusOverview)
+        }
+    }
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+        Text("视图", Modifier.padding(start = 8.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.selectableGroup()) {
+            InboxFolder.entries.filter { it.filter.priority == null }.forEach { folder ->
+                val count = when (folder) {
+                    InboxFolder.FOCUS -> counts.p0Count + counts.p1Count
+                    InboxFolder.GROUPED -> null
+                    else -> folder.filter.count(counts)
+                }
+                DrawerEntry(folder.title, current == folder, count) { select(folder) }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        DrawerSection("按重要度") {
+            InboxFolder.entries.filter { it.filter.priority != null }.forEach { folder ->
+                DrawerEntry(folder.title, current == folder, folder.filter.count(counts),
+                    dot = priorityDisplay(folder.filter.priority).accent) { select(folder) }
+            }
+        }
+        DrawerSection("信息来源") {
+            SourceFilter.entries.forEach { option ->
+                DrawerEntry(if (option == SourceFilter.QQ_MAIL) "QQ 邮箱" else option.label,
+                    source == option, check = true) {
+                    vm.sourceFilter.value = option
+                    close()
+                }
+            }
+        }
+    }
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth().padding(12.dp).heightIn(min = 56.dp)
+        .clickable(role = Role.Button) { manage(ManageRoute.Root) }.padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(Icons.Default.Settings, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("设置与管理", style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+internal fun Messages(vm: UiViewModel, openDrawer: () -> Unit, openStatus: () -> Unit) {
+    val folder = vm.currentFolder()
+    val source by vm.sourceFilter.collectAsStateWithLifecycle()
+    val permissions by vm.permissions.collectAsStateWithLifecycle()
     val dashboard by vm.todayDashboard.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
     val selected by vm.detail.collectAsStateWithLifecycle()
-    val canFocus = priority == PriorityFilter.ALL && query.isBlank()
-    val focus = focusMode && canFocus
+    val focus = folder == InboxFolder.FOCUS && query.isBlank()
+    val grouped = folder == InboxFolder.GROUPED
+    val filtered = source != SourceFilter.ALL || folder.filter != PriorityFilter.ALL || grouped
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    val searching = searchOpen || query.isNotEmpty()
     var expanded by remember(focus, source) { mutableStateOf(false) }
     val sections = remember(focus, grouped, messages) {
         if (focus || grouped) messages.groupBy { item ->
             item.analysis?.priority?.takeIf { it in levels && (!focus || it == "P0" || it == "P1") }
         } else emptyMap()
     }
-    fun showFocus() {
+    fun closeSearch() {
+        vm.query.value = ""
+        searchOpen = false
+    }
+    fun reset() {
         closeSearch()
-        vm.focusMode.value = true
-        vm.groupByPriority.value = false
-        vm.priorityFilter.value = PriorityFilter.ALL
+        vm.sourceFilter.value = SourceFilter.ALL
+        vm.selectFolder(InboxFolder.FOCUS)
         expanded = false
     }
-    AnimatedVisibility(visible = searching || query.isNotEmpty()) {
-        val requester = remember { FocusRequester() }
-        OutlinedTextField(query, { vm.query.value = it },
-            Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(requester),
-            singleLine = true, placeholder = { Text("搜索会话、发送者、正文或摘要") },
-            trailingIcon = { IconButton(onClick = closeSearch) { Icon(Icons.Default.Close, "清空并关闭搜索") } },
-            shape = RoundedCornerShape(12.dp))
-        LaunchedEffect(Unit) { requester.requestFocus() }
+
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = openDrawer) { Icon(Icons.Default.Menu, "打开消息目录") }
+        Column(Modifier.weight(1f)) {
+            Text(folder.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (source != SourceFilter.ALL) Caption(source.label)
+        }
+        IconButton(onClick = { if (searching) closeSearch() else searchOpen = true }) {
+            Icon(Icons.Default.Search, if (searching) "关闭搜索" else "搜索消息")
+        }
     }
-    LiveStrip()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        AnimatedVisibility(visible = searching) {
+            val requester = remember { FocusRequester() }
+            OutlinedTextField(query, { vm.query.value = it },
+                Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(requester),
+                singleLine = true, placeholder = { Text("搜索会话、发送者、正文或摘要") },
+                trailingIcon = { IconButton(onClick = ::closeSearch) { Icon(Icons.Default.Close, "清空并关闭搜索") } },
+                shape = RoundedCornerShape(14.dp))
+            LaunchedEffect(Unit) { requester.requestFocus() }
+        }
+        LiveStrip()
+    }
     val listState = rememberLazyListState()
-    LaunchedEffect(priority, source, grouped, query, focus) { listState.scrollToItem(0) }
-    LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = PaddingValues(bottom = 16.dp)) {
+    LaunchedEffect(folder, source, query) { listState.scrollToItem(0) }
+    LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TodaySummary(dashboard) {
-                    vm.sourceFilter.value = SourceFilter.ALL
-                    showFocus()
-                }
-                val scroll = rememberScrollState()
-                LaunchedEffect(focus) { if (focus) scroll.scrollTo(0) }
-                Row(Modifier.horizontalScroll(scroll).selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ViewPill("重点", focus, counts.p0Count + counts.p1Count, click = ::showFocus)
-                    ViewPill("全部", !focusMode && !grouped && priority == PriorityFilter.ALL) {
-                        vm.focusMode.value = false
-                        vm.groupByPriority.value = false
-                        vm.priorityFilter.value = PriorityFilter.ALL
-                    }
-                    PriorityFilter.entries.filterNot { it == PriorityFilter.ALL }.forEach { option ->
-                        val label = option.priority ?: "待处理"
-                        val count = when (option) {
-                            PriorityFilter.P0, PriorityFilter.P1 -> option.count(counts)
-                            else -> 0L
-                        }
-                        ViewPill(label, priority == option, count, urgent = option == PriorityFilter.P0 && count > 0) {
-                            vm.priorityFilter.value = option
-                            vm.focusMode.value = false
-                        }
-                    }
-                }
-                SourceAndGrouping(source, grouped, onSource = { vm.sourceFilter.value = it }) {
-                    vm.focusMode.value = false
-                    vm.groupByPriority.value = !grouped
-                }
+            TodaySummary(dashboard, permissions.access) {
+                if (permissions.access) reset() else openStatus()
+            }
+        }
+        if (filtered) item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                val label = if (source == SourceFilter.ALL) folder.title else "${folder.title} · ${source.label}"
+                Text(label, Modifier.weight(1f, fill = false).background(MaterialTheme.colorScheme.surfaceContainer,
+                    CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = ::reset) { Text("重置回重点") }
             }
         }
         if (messages.isEmpty()) item {
             Panel {
-                val unfiltered = query.isBlank() && priority == PriorityFilter.ALL && source == SourceFilter.ALL
-                Text(if (unfiltered) "暂无消息" else "没有匹配的记录")
-                Caption("在「状态」中检查授权并发送自测通知，或调整筛选条件。")
+                Text(if (query.isBlank() && !filtered) "暂无消息" else "没有匹配的记录",
+                    style = MaterialTheme.typography.titleMedium)
+                if (permissions.access) {
+                    TextButton(onClick = openDrawer) { Text("打开左侧目录切换视图") }
+                } else {
+                    Caption("开启通知使用权后，收件箱才能接收新消息。")
+                    TextButton(onClick = openStatus) { Text("检查监听授权") }
+                }
             }
         }
         fun rows(group: List<MessageWithAnalysis>) {
@@ -303,9 +346,9 @@ internal fun Messages(vm: UiViewModel, searching: Boolean, closeSearch: () -> Un
                 val group = sections[level] ?: continue
                 if (focus && level == null) {
                     item(key = "drawer") {
-                        Surface(onClick = { expanded = !expanded }, shape = RoundedCornerShape(10.dp),
+                        Surface(onClick = { expanded = !expanded }, shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer) {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("已收纳低优先级 · ${group.size} 条",
                                     Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                                 Text(if (expanded) "收起" else "展开", color = MaterialTheme.colorScheme.primary,
@@ -386,11 +429,11 @@ private fun MessageRow(item: MessageWithAnalysis, onClick: () -> Unit) {
         "MEDIA_PLACEHOLDER" -> "媒体占位"
         else -> null
     }
-    Surface(onClick = onClick, shape = RoundedCornerShape(10.dp), color = fill, border = BorderStroke(1.dp, outline)) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = fill, border = BorderStroke(1.dp, outline)) {
         Column(Modifier.fillMaxWidth().drawBehind {
             if (important) drawRect(style.accent, size = Size(3.dp.toPx(), size.height))
-        }.padding(horizontal = 14.dp, vertical = if (important) 13.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (important) 5.dp else 3.dp)) {
+        }.padding(horizontal = 16.dp, vertical = if (important) 16.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (important) 8.dp else 6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 val tag = when {
@@ -418,10 +461,6 @@ private fun MessageRow(item: MessageWithAnalysis, onClick: () -> Unit) {
                     else -> FontWeight.Normal
                 },
                 color = if (level == "P3") colors.onSurfaceVariant else colors.onSurface)
-            if (important && summary != null && body != null && body != summary) {
-                Text(body, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            }
             val deadline = a?.deadline?.takeIf(String::isNotBlank)
             val action = a?.suggestedAction?.takeIf(String::isNotBlank)
             if (deadline != null || action != null) {

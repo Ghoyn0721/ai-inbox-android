@@ -1,6 +1,5 @@
 package com.aiinbox.assistant
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,139 +29,54 @@ private val targets = listOf(RuleMatchTarget.CONVERSATION to "会话", RuleMatch
     RuleMatchTarget.SENDER to "发送者", RuleMatchTarget.ANY to "任意字段")
 
 @Composable
-internal fun RulesScreen(vm: UiViewModel) {
+internal fun Sources(vm: UiViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val policy by vm.ai.policy.collectAsStateWithLifecycle()
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ProfileKeywords(vm)
-        Panel {
-            Text("采集来源", style = MaterialTheme.typography.titleMedium)
-            FlatSectionLabel("即时通讯")
-            Toggle("微信", settings.captureWeChat) { vm.save(settings.copy(captureWeChat = it)) }
-            Toggle("企业微信", settings.captureWeCom) { vm.save(settings.copy(captureWeCom = it)) }
-            Toggle("QQ / TIM", settings.captureQq) { vm.save(settings.copy(captureQq = it)) }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            FlatSectionLabel("电子邮箱")
-            Toggle("QQ 邮箱", settings.captureQqMail) { vm.save(settings.copy(captureQqMail = it)) }
-            Toggle("谷歌邮箱 Gmail", settings.captureGmail) { vm.save(settings.copy(captureGmail = it)) }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            FlatSectionLabel("调试")
-            Toggle("捕获自测通知", settings.captureSelfTest) { vm.save(settings.copy(captureSelfTest = it)) }
-        }
-        Panel {
-            Text("AI 外发授权", style = MaterialTheme.typography.titleMedium)
-            Caption("AI 接收来源、正文、聊天类型和命中词，黑名单优先。")
-            FlatSegments(listOf(
-                AiOutboundPolicy.ALL_EXCEPT_BLACKLIST to "黑名单外全部允许",
-                AiOutboundPolicy.WHITELIST_ONLY to "仅允许白名单"
-            ), policy, vm.ai::setPolicy)
-        }
-        ImportantKeywords(vm)
-        ConversationRules(vm)
+    FolderGroup("即时通讯") {
+        SourceToggle("微信", settings.captureWeChat) { vm.save(settings.copy(captureWeChat = it)) }
+        FolderDivider()
+        SourceToggle("企业微信", settings.captureWeCom) { vm.save(settings.copy(captureWeCom = it)) }
+        FolderDivider()
+        SourceToggle("QQ / TIM", settings.captureQq) { vm.save(settings.copy(captureQq = it)) }
+    }
+    FolderGroup("电子邮箱") {
+        SourceToggle("QQ 邮箱", settings.captureQqMail) { vm.save(settings.copy(captureQqMail = it)) }
+        FolderDivider()
+        SourceToggle("Gmail", settings.captureGmail) { vm.save(settings.copy(captureGmail = it)) }
+    }
+    FolderGroup("调试") {
+        SourceToggle("捕获自测通知", settings.captureSelfTest) { vm.save(settings.copy(captureSelfTest = it)) }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ImportantKeywords(vm: UiViewModel) {
+private fun SourceToggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Box(Modifier.padding(horizontal = 16.dp)) { Toggle(title, checked, change = change) }
+}
+
+@Composable
+internal fun ProfileAndKeywords(vm: UiViewModel, open: (ManageRoute) -> Unit) {
+    val saved by vm.ai.userStatusProfile.collectAsStateWithLifecycle()
+    val useInAi by vm.ai.useProfileInAi.collectAsStateWithLifecycle()
     val keywords by vm.keywords.collectAsStateWithLifecycle()
-    var keywordsExpanded by remember { mutableStateOf(true) }
-    var keyword by remember { mutableStateOf("") }
-    var reset by remember { mutableStateOf(false) }
-    Panel {
-        ExpandHeader("重要关键词", keywordsExpanded, summary = "已配置 ${keywords.size} 个 · 命中优先处理") {
-            keywordsExpanded = !keywordsExpanded
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    FolderGroup {
+        FolderRow(ManageRoute.ProfileEditor.title, if (saved.isBlank()) "未填写状态" else "已配置状态") {
+            open(ManageRoute.ProfileEditor)
         }
-        AnimatedVisibility(keywordsExpanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(keyword, { keyword = it }, Modifier.weight(1f), shape = fieldShape,
-                        singleLine = true, label = { Text("新关键词") })
-                    FilledTonalButton(onClick = {
-                        vm.addKeyword(keyword)
-                        keyword = ""
-                    }, enabled = keyword.isNotBlank()) { Text("添加") }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    keywords.forEach { word ->
-                        InputChip(selected = false, onClick = { vm.removeKeyword(word.id) },
-                            shape = chipShape, label = { Text("${word.keyword} ×") })
-                    }
-                }
-                TextButton(onClick = { reset = true }) { Text("恢复默认关键词") }
-            }
-        }
+        FolderDivider()
+        FolderRow(ManageRoute.KeywordList.title, "共 ${keywords.size} 个") { open(ManageRoute.KeywordList) }
     }
-    if (reset) AlertDialog(onDismissRequest = { reset = false }, title = { Text("用默认关键词替换当前列表？") },
-        confirmButton = { TextButton(onClick = { vm.resetKeywords(); reset = false }) { Text("恢复") } },
-        dismissButton = { TextButton(onClick = { reset = false }) { Text("取消") } })
-}
-
-@Composable
-private fun ConversationRules(vm: UiViewModel) {
-    val rules by vm.chats.collectAsStateWithLifecycle()
-    val recent by vm.recent.collectAsStateWithLifecycle()
-    var source by remember { mutableStateOf<String?>(null) }
-    var target by remember { mutableStateOf(RuleMatchTarget.CONVERSATION) }
-    var value by remember { mutableStateOf("") }
-    // Rules arrive asynchronously. Follow their presence until the user chooses a state.
-    var manualExpansion by remember { mutableStateOf<Boolean?>(null) }
-    val rulesExpanded = manualExpansion ?: rules.isNotEmpty()
-    var recentExpanded by remember { mutableStateOf(false) }
     Panel {
-        ExpandHeader("会话黑白名单", rulesExpanded, summary = if (rules.isEmpty()) "暂无规则" else "已配置 ${rules.size} 条") {
-            manualExpansion = !rulesExpanded
+        Toggle("同步给 AI 作为判断背景", useInAi, enabled = !busy) {
+            vm.ai.saveUserProfile(saved, it)
         }
-        AnimatedVisibility(rulesExpanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Caption("去除首尾空格后精确匹配，忽略大小写。")
-                Choices(sources, source) { source = it }
-                Choices(targets, target) { target = it }
-                OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), shape = fieldShape,
-                    singleLine = true, label = { Text("匹配名称") })
-                RuleButtons(value.isNotBlank()) { vm.addRule(value, it, target, source) }
-                rules.forEach { rule ->
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(rule.value)
-                            val action = if (rule.action == RuleAction.BLACKLIST.name) "黑名单" else "白名单"
-                            val scope = sources.find { it.first == rule.sourceType }?.second
-                            Caption("$action · $scope · " + targets.find { it.first.name == rule.target }?.second)
-                        }
-                        TextButton(onClick = { vm.removeRule(rule.id) }) { Text("移除") }
-                    }
-                }
-            }
-        }
-    }
-    if (recent.isNotEmpty()) Panel {
-        ExpandHeader("最近会话", recentExpanded, summary = "${recent.size} 个最近会话 · 一键加白或拉黑") {
-            recentExpanded = !recentExpanded
-        }
-        AnimatedVisibility(recentExpanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                recent.forEachIndexed { index, chat ->
-                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Caption(sourceName(chat.sourceType))
-                            Text(chat.conversationLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        RuleButtons(true) {
-                            vm.addRule(chat.conversationLabel, it, RuleMatchTarget.CONVERSATION, chat.sourceType)
-                        }
-                    }
-                }
-            }
-        }
+        Caption("开启后，AI 分析消息时会收到你保存的个人状态。")
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ProfileKeywords(vm: UiViewModel) {
+internal fun ProfileEditor(vm: UiViewModel) {
     val saved by vm.ai.userStatusProfile.collectAsStateWithLifecycle()
     val useInAi by vm.ai.useProfileInAi.collectAsStateWithLifecycle()
     val config by vm.ai.config.collectAsStateWithLifecycle()
@@ -175,7 +89,7 @@ private fun ProfileKeywords(vm: UiViewModel) {
     }
 
     Panel {
-        Text("我的状态 · 自动生成关键词", style = MaterialTheme.typography.titleMedium)
+        FlatSectionLabel("选择常用状态或自行填写")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             StatusKeywordPresets.presets.forEach { preset ->
                 FilterChip(shape = chipShape, selected = text == preset.description, enabled = !busy,
@@ -184,9 +98,6 @@ private fun ProfileKeywords(vm: UiViewModel) {
         }
         OutlinedTextField(text, ::edit, Modifier.fillMaxWidth(), shape = fieldShape, enabled = !busy, minLines = 2, maxLines = 5,
             label = { Text("工作、学习与生活环境") }, supportingText = { Text("${text.length} / 300") })
-        Toggle("同步给 AI 作为判断背景", useInAi, enabled = !busy) {
-            vm.ai.saveUserProfile(saved, it)
-        }
         Caption(when {
             !config.enabled -> "AI 已关闭，生成时保存状态并使用本地模板。"
             useInAi -> "生成时会保存状态并发送给 AI，可能计费。"
@@ -226,6 +137,100 @@ private fun ProfileKeywords(vm: UiViewModel) {
                     vm.applyGeneratedKeywords(chosen.toList(), replace = true)
                 }) { Text("替换") }
                 TextButton(onClick = { vm.keywordSuggestions.value = null }) { Text("收起") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun KeywordList(vm: UiViewModel) {
+    val keywords by vm.keywords.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    var keyword by remember { mutableStateOf("") }
+    var reset by remember { mutableStateOf(false) }
+    Panel {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(keyword, { keyword = it }, Modifier.weight(1f), shape = fieldShape,
+                singleLine = true, label = { Text("新关键词") })
+            FilledTonalButton(onClick = {
+                vm.addKeyword(keyword)
+                keyword = ""
+            }, enabled = !busy && keyword.isNotBlank()) { Text("添加") }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            keywords.forEach { word ->
+                InputChip(enabled = !busy, selected = false, onClick = { vm.removeKeyword(word.id) },
+                    shape = chipShape, label = { Text("${word.keyword} ×") })
+            }
+        }
+        TextButton(onClick = { reset = true }) { Text("恢复默认关键词") }
+    }
+    if (reset) AlertDialog(onDismissRequest = { reset = false }, title = { Text("用默认关键词替换当前列表？") },
+        confirmButton = { TextButton(onClick = { vm.resetKeywords(); reset = false }) { Text("恢复") } },
+        dismissButton = { TextButton(onClick = { reset = false }) { Text("取消") } })
+}
+
+@Composable
+internal fun RulesHub(vm: UiViewModel, open: (ManageRoute) -> Unit) {
+    val policy by vm.ai.policy.collectAsStateWithLifecycle()
+    val rules by vm.chats.collectAsStateWithLifecycle()
+    val recent by vm.recent.collectAsStateWithLifecycle()
+    Panel {
+        Text("AI 外发授权", style = MaterialTheme.typography.titleMedium)
+        Caption("AI 接收来源、正文、聊天类型和命中词，黑名单优先。")
+        FlatSegments(listOf(
+            AiOutboundPolicy.ALL_EXCEPT_BLACKLIST to "黑名单外全部允许",
+            AiOutboundPolicy.WHITELIST_ONLY to "仅允许白名单"
+        ), policy, vm.ai::setPolicy)
+    }
+    FolderGroup {
+        FolderRow(ManageRoute.ChatRulesList.title, "已配置 ${rules.size} 条") { open(ManageRoute.ChatRulesList) }
+        FolderDivider()
+        FolderRow(ManageRoute.RecentChats.title, "${recent.size} 个会话") { open(ManageRoute.RecentChats) }
+    }
+}
+
+@Composable
+internal fun ChatRulesList(vm: UiViewModel) {
+    val rules by vm.chats.collectAsStateWithLifecycle()
+    var source by remember { mutableStateOf<String?>(null) }
+    var target by remember { mutableStateOf(RuleMatchTarget.CONVERSATION) }
+    var value by remember { mutableStateOf("") }
+    Panel {
+        Caption("去除首尾空格后精确匹配，忽略大小写。")
+        Choices(sources, source) { source = it }
+        Choices(targets, target) { target = it }
+        OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), shape = fieldShape,
+            singleLine = true, label = { Text("匹配名称") })
+        RuleButtons(value.isNotBlank()) { vm.addRule(value, it, target, source) }
+    }
+    if (rules.isEmpty()) Caption("暂无规则")
+    rules.forEach { rule ->
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(rule.value)
+                    val action = if (rule.action == RuleAction.BLACKLIST.name) "黑名单" else "白名单"
+                    val scope = sources.find { it.first == rule.sourceType }?.second
+                    Caption("$action · $scope · " + targets.find { it.first.name == rule.target }?.second)
+                }
+                TextButton(onClick = { vm.removeRule(rule.id) }) { Text("移除") }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RecentChats(vm: UiViewModel) {
+    val recent by vm.recent.collectAsStateWithLifecycle()
+    if (recent.isEmpty()) Caption("暂无最近会话")
+    recent.forEach { chat ->
+        Panel {
+            Caption(sourceName(chat.sourceType))
+            Text(chat.conversationLabel, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            RuleButtons(true) {
+                vm.addRule(chat.conversationLabel, it, RuleMatchTarget.CONVERSATION, chat.sourceType)
             }
         }
     }
