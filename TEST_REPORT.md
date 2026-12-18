@@ -1,8 +1,75 @@
 # 测试报告
 
-> **当前状态（2026-12-18，0.3.1-phase3 · versionCode 9）** 主机离线全量 Gradle 构建通过，Room 保持 v3（`3.json` 零变更），**77/77 项 JVM 单元测试通过**，零 Kotlin 编译警告，权限无新增，静态隐私/安全扫描 0 命中。真机群聊注水过滤效果、私聊保护与场景快捷操作留待真机实测。
+> **当前状态（2026-12-18，0.5.0-hub · versionCode 11）** 三端全量自动化构建与测试均已在宿主机通过：**Android 91/91 单元测试通过**（Room `v3 → v4` 显式迁移 + KSP `4.json`、`0` Kotlin 警告）、**Sync Server 14/14 集成测试通过**（Node.js 24 原生 `node:sqlite`）、**Windows PC 桌面挂件 11/11 测试通过**（.NET 8 Release `0` 错误 `0` 警告，含真实服务端联调与 Windows DPAPI 落盘密文校验）。真机 Wi-Fi 实机跨端同步、真实 GitHub/Discord/钉钉账号接入与多显示器拖动留待真机实测。
 
-## Phase 3.1 主机构建与测试（0.3.1-phase3，versionCode 9）
+## Phase 5 三端全量构建与测试（0.5.0-hub，versionCode 11）
+
+### 1. Android 端（`v0.5.0-hub`，versionCode 11）
+
+执行命令：
+
+```text
+gradle.bat --no-daemon --offline --init-script <temp-aliyun-init.gradle> :core:contract:test :core:ai:test :core:database:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --stacktrace
+```
+
+构建结果：`BUILD SUCCESSFUL in 2m 8s`（`74 actionable tasks: 38 executed, 36 up-to-date`），退出码 `0`，**Kotlin 编译警告为 0**。
+
+| 测试类 | 结果 |
+|---|---|
+| `com.aiinbox.core.contract.ParserTest` | 20/20 通过 |
+| `com.aiinbox.core.contract.MessageFilterEngineTest` | 14/14 通过 |
+| `com.aiinbox.core.contract.Phase3PoliciesTest` | 9/9 通过 |
+| `com.aiinbox.core.contract.MessageDeduplicatorTest` | 4/4 通过 |
+| `com.aiinbox.core.contract.StatusKeywordPresetsTest` | 3/3 通过 |
+| `com.aiinbox.core.ai.OpenAiCompatibleAnalyzerTest` | 16/16 通过 |
+| `com.aiinbox.core.ai.HubSyncClientTest` | 5/5 通过 |
+| `com.aiinbox.core.ai.SettingsBackupCodecTest` | 3/3 通过 |
+| `com.aiinbox.assistant.AlertPolicyTest` | 5/5 通过 |
+| `com.aiinbox.assistant.FolderNavTest` | 5/5 通过 |
+| `com.aiinbox.assistant.DiagnosticExporterTest` | 4/4 通过 |
+| `com.aiinbox.assistant.UiThemePresetTest` | 3/3 通过 |
+
+共 **91/91 通过**，失败 0，错误 0，跳过 0。
+
+| 0.5.0-hub Android 产物与安全审计 | 结果 |
+|---|---|
+| Debug APK | `app/build/outputs/apk/debug/app-debug.apk`（10,877,819 字节 / 约 10.37 MB） |
+| APK SHA-256 | `2cfe45e2dc28b22a520583792e574c2117f991d7718528c49d9c12443f8154b2` |
+| Room Schema | `4.json`（`version = 4`，`identityHash = 267a7bd674eaffb382d7e1acf10938a2`，9 张表，显式 `MIGRATION_3_4`） |
+| 密钥与备份隔离 | `allowBackup="false"`，`ai_secrets.xml` 与 `sync_secrets.xml` 均在 `backup_rules.xml` 与 `data_extraction_rules.xml` 中显式排除 |
+| 广播安全 | `NotificationActionReceiver` 为 `exported="false"` |
+| 网络安全 | 公网同步端点强制 HTTPS（禁用重定向），仅本地回环与 RFC1918 局域网允许 HTTP；AI API 保持全量强制 HTTPS |
+
+### 2. 账号与多端同步服务（`sync-server/`）
+
+执行命令：`node --test sync-server/test/sync.test.mjs`（Node.js `v24.18.0`，零外部依赖）
+
+- 结果：**14/14 通过**（耗时 `1.43s`，退出码 `0`），覆盖健康检查、账号注册/登录/吊销、JWT 30 天过期边界、Phone ↔ PC 双向同步与 LWW 冲突解决、单调 `serverSeq` 混合分页、跨账号隔离、仪表盘统计、并发写入、事务回滚、凭证泄漏拦截、IP 限流，以及 GitHub / 钉钉 / Discord / 飞书 / Slack Webhook 接收与自动待办生成。
+
+### 3. Windows 原生桌面挂件（`pc-widget/`）
+
+执行命令：
+
+```text
+dotnet build pc-widget/AiInbox.Widget.sln -c Release --nologo
+dotnet run --project pc-widget/AiInbox.Widget.Tests -c Release --no-build -- --live
+dotnet publish pc-widget/AiInbox.Widget.App/AiInbox.Widget.App.csproj -c Release -o build/pc-widget-win-x64 --nologo
+```
+
+- 构建结果：**0 错误、0 警告**（耗时 `1.42s`）。
+- 测试结果：**11/11 通过**（含真实 Node.js `sync-server` + 模拟安卓对端联调、HTTPS/LAN 策略、GitHub/Discord/Webhook 适配器、6 套浅/深主题、Windows DPAPI 密文落盘校验与离线队列隔离）。
+- 便携产物：`build/ai-inbox-pc-widget-v0.5.0-win-x64.zip`（180,801 字节 / `0.17 MB`，SHA-256 `7c5466988b9cef5f47534bc8c5a4be27f732d340c531906ba6ee448789d2d230`）。
+
+---
+
+## Phase 4 主机构建与测试（0.4.0-phase4，versionCode 10，历史基线）
+
+- 构建结果：`BUILD SUCCESSFUL in 1m 57s`（0 Kotlin 警告），**86/86 单元测试通过**，Room 保持 v3（`3.json` 零变更）。
+- Debug APK：`10,762,606` 字节（约 10.26 MB），SHA-256 `acce4efcceffa7e4ad81a92a5cb5572b08541dbaebb3c03447e5a521b76cb4fd`。
+
+---
+
+## Phase 3.1 主机构建与测试（0.3.1-phase3，versionCode 9，历史基线）
 
 执行命令：
 

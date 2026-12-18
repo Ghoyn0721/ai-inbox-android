@@ -22,6 +22,26 @@ private const val USAGE = """SELECT
 
 @Dao
 interface AnalysisDao {
+    @Query(JOINED + "WHERE m.syncId = :syncId")
+    suspend fun findMessageBySyncId(syncId: String): MessageWithAnalysis?
+
+    @Query(JOINED + """WHERE m.updatedAtMillis >= :since AND m.id > :afterId
+        AND (:allMessages OR a.priority IN ('P0','P1') OR a.actionRequired = 1)
+        ORDER BY m.id LIMIT :limit""")
+    suspend fun modifiedMessages(since: Long, allMessages: Boolean, afterId: Long, limit: Int): List<MessageWithAnalysis>
+
+    @Query("UPDATE captured_messages SET syncId = :syncId WHERE id = :id AND syncId IS NULL")
+    suspend fun assignMessageSyncId(id: Long, syncId: String)
+
+    @Query("UPDATE captured_messages SET updatedAtMillis = MAX(updatedAtMillis + 1, :now) WHERE id = :id")
+    suspend fun touchMessage(id: Long, now: Long)
+
+    @Update
+    suspend fun updateSyncedMessage(message: CapturedMessageEntity)
+
+    @Query("DELETE FROM message_analyses WHERE messageId = :messageId")
+    suspend fun deleteAnalysis(messageId: Long)
+
     @Query("""SELECT * FROM captured_messages
         WHERE sourceType = :sourceType AND conversationLabel = :conversationLabel AND id < :beforeMessageId
         AND receivedAtMillis BETWEEN :sinceMillis AND
@@ -32,7 +52,7 @@ interface AnalysisDao {
         beforeMessageId: Long, sinceMillis: Long, limit: Int = 3): List<CapturedMessageEntity>
 
     @Query("""SELECT m.id FROM captured_messages m LEFT JOIN message_analyses a ON m.id = a.messageId
-        WHERE m.receivedAtMillis >= :sinceMillis AND (a.status IS NULL OR a.status IN ('PENDING','FAILED')
+        WHERE m.packageName != 'sync.hub' AND m.receivedAtMillis >= :sinceMillis AND (a.status IS NULL OR a.status IN ('PENDING','FAILED')
         OR (a.status = 'LOCAL_FALLBACK' AND a.errorMessage IN ('NETWORK_ERROR','TIMEOUT','SERVER_ERROR','RATE_LIMITED')))
         ORDER BY m.receivedAtMillis DESC, m.id DESC LIMIT :limit""")
     suspend fun findRecoverableMessageIds(sinceMillis: Long, limit: Int = 20): List<Long>

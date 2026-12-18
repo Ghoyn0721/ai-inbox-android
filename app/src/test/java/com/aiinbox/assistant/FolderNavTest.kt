@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FolderNavTest {
-    private val folders = listOf(SetupGuide, AiModel, AiBudget, ProfileAndKeywords, Sources, RulesHub,
+    private val folders = listOf(AccountSync, SetupGuide, AiModel, AiBudget, ProfileAndKeywords, Sources, RulesHub,
         AlertsHub, Appearance, StatusOverview, Storage, BatchAndEscalation, Corrections,
         BriefingAndDnd, TodoReminderSettings)
     private val children = mapOf(
@@ -19,7 +19,8 @@ class FolderNavTest {
 
     @Test fun stableKeysRestoreEveryPage() {
         val routes = listOf(Root) + folders + children.values.flatten()
-        assertEquals(24, routes.map { it.key }.distinct().size)
+        assertEquals(AccountSync, ManageRoute.fromKey("account-sync"))
+        assertEquals(25, routes.map { it.key }.distinct().size)
         assertEquals(GroupNoiseFilter, ManageRoute.fromKey("group-noise"))
         routes.forEach { assertEquals(it, ManageRoute.fromKey(it.key)) }
         listOf(null, "", "missing", "alert-P2").forEach { assertEquals(Root, ManageRoute.fromKey(it)) }

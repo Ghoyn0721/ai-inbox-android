@@ -5,7 +5,8 @@ import androidx.room.*
 @Entity(tableName = "todos",
     foreignKeys = [ForeignKey(entity = CapturedMessageEntity::class, parentColumns = ["id"],
         childColumns = ["sourceMessageId"], onDelete = ForeignKey.SET_NULL)],
-    indices = [Index(value = ["sourceMessageId"], unique = true), Index("status"), Index("deadlineAtMillis")])
+    indices = [Index(value = ["sourceMessageId"], unique = true), Index("status"), Index("deadlineAtMillis"),
+        Index(value = ["syncId"], unique = true)])
 data class TodoEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val sourceMessageId: Long? = null,
@@ -19,7 +20,8 @@ data class TodoEntity(
     val lastRemindedAtMillis: Long? = null,
     val remindCount: Int = 0,
     val createdAtMillis: Long,
-    val updatedAtMillis: Long = createdAtMillis
+    val updatedAtMillis: Long = createdAtMillis,
+    val syncId: String? = null
 )
 
 @Entity(tableName = "daily_briefings", indices = [Index(value = ["briefingDate"], unique = true)])
@@ -29,7 +31,8 @@ data class DailyBriefingEntity(
     val headline: String,
     val contentJson: String,
     val fromAi: Boolean,
-    val generatedAtMillis: Long
+    val generatedAtMillis: Long,
+    @ColumnInfo(defaultValue = "0") val updatedAtMillis: Long = generatedAtMillis
 )
 
 @Entity(tableName = "user_corrections",

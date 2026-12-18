@@ -58,7 +58,42 @@ class DailyBriefingWorker(context: Context, params: WorkerParameters) : Coroutin
     }
 }
 
+class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val manager = (applicationContext as AiInboxApplication).container.syncManager
+        return try {
+            manager.syncNow(background = true)
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
+        }
+    }
+}
+
 object WorkflowScheduler {
+    private const val SYNC = "hub_sync"
+    private const val IMMEDIATE_SYNC = "hub_sync_now"
+    private val connected = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+    fun scheduleSync(context: Context, enabled: Boolean) {
+        val manager = WorkManager.getInstance(context)
+        if (enabled) {
+            val request = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(connected).build()
+            manager.enqueueUniquePeriodicWork(SYNC, ExistingPeriodicWorkPolicy.KEEP, request)
+        } else {
+            manager.cancelUniqueWork(SYNC)
+            manager.cancelUniqueWork(IMMEDIATE_SYNC)
+        }
+    }
+
+    fun enqueueImmediateSync(context: Context) {
+        val request = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(connected).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE_SYNC, ExistingWorkPolicy.KEEP, request)
+    }
+
     private const val RECOVERY = "analysis_recovery"
     private const val REMINDERS = "todo_reminders"
     private const val BRIEFING = "daily_briefing"
@@ -109,6 +144,7 @@ object WorkflowScheduler {
     }
 
     fun cancelAll(context: Context) {
+        scheduleSync(context, false)
         val manager = WorkManager.getInstance(context)
         manager.cancelUniqueWork(REMINDERS)
         manager.cancelUniqueWork(RECOVERY)

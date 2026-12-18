@@ -9,6 +9,18 @@ private const val CORRECTIONS = "SELECT * FROM user_corrections ORDER BY created
 
 @Dao
 interface WorkflowDao {
+    @Query("SELECT * FROM todos WHERE syncId = :syncId")
+    suspend fun findTodoBySyncId(syncId: String): TodoEntity?
+
+    @Query("UPDATE todos SET syncId = :syncId WHERE id = :id AND syncId IS NULL")
+    suspend fun assignTodoSyncId(id: Long, syncId: String)
+
+    @Query("SELECT * FROM todos WHERE updatedAtMillis >= :since AND id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun modifiedTodos(since: Long, afterId: Long, limit: Int): List<TodoEntity>
+
+    @Query("SELECT * FROM daily_briefings WHERE updatedAtMillis >= :since AND id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun modifiedBriefings(since: Long, afterId: Long, limit: Int): List<DailyBriefingEntity>
+
     @Query("""SELECT t.* FROM todos t INNER JOIN captured_messages m ON t.sourceMessageId = m.id
         WHERE t.status IN ('OPEN','SNOOZED') AND m.sourceType = :sourceType
         AND m.conversationLabel = :conversationLabel AND t.createdAtMillis >= :sinceMillis
@@ -31,21 +43,21 @@ interface WorkflowDao {
     @Upsert
     suspend fun upsertTodo(todo: TodoEntity): Long
 
-    @Query("UPDATE todos SET status='DONE', snoozedUntilMillis=NULL, updatedAtMillis=:now WHERE id=:id")
+    @Query("UPDATE todos SET status='DONE', snoozedUntilMillis=NULL, updatedAtMillis=MAX(updatedAtMillis + 1, :now) WHERE id=:id")
     suspend fun markDone(id: Long, now: Long)
 
     @Query("""UPDATE todos SET status='OPEN', snoozedUntilMillis=NULL, lastRemindedAtMillis=NULL,
-        remindCount=0, updatedAtMillis=:now WHERE id=:id""")
+        remindCount=0, updatedAtMillis=MAX(updatedAtMillis + 1, :now) WHERE id=:id""")
     suspend fun reopen(id: Long, now: Long)
 
-    @Query("UPDATE todos SET status='SNOOZED', snoozedUntilMillis=:untilMillis, updatedAtMillis=:now WHERE id=:id AND status!='DONE'")
+    @Query("UPDATE todos SET status='SNOOZED', snoozedUntilMillis=:untilMillis, updatedAtMillis=MAX(updatedAtMillis + 1, :now) WHERE id=:id AND status!='DONE'")
     suspend fun snooze(id: Long, untilMillis: Long, now: Long)
 
-    @Query("""UPDATE todos SET status='OPEN', snoozedUntilMillis=NULL, updatedAtMillis=:now
+    @Query("""UPDATE todos SET status='OPEN', snoozedUntilMillis=NULL, updatedAtMillis=MAX(updatedAtMillis + 1, :now)
         WHERE status='SNOOZED' AND snoozedUntilMillis <= :now""")
     suspend fun wakeSnoozed(now: Long): Int
 
-    @Query("""UPDATE todos SET lastRemindedAtMillis=:now, remindCount=remindCount+1, updatedAtMillis=:now
+    @Query("""UPDATE todos SET lastRemindedAtMillis=:now, remindCount=remindCount+1
         WHERE id=:id AND status='OPEN'""")
     suspend fun markReminded(id: Long, now: Long)
 

@@ -255,6 +255,7 @@ private fun ManageHost(vm: UiViewModel, route: ManageRoute, onBack: () -> Unit, 
                 })
                     .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     when (page) {
+                        ManageRoute.AccountSync -> AccountSyncScreen(vm)
                         ManageRoute.AiModel -> AiModel(vm)
                         ManageRoute.AiBudget -> AiBudget(vm)
                         ManageRoute.BatchAndEscalation -> BatchAndEscalation(vm)

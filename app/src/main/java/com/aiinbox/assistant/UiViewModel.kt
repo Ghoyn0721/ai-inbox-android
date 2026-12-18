@@ -31,7 +31,7 @@ enum class PriorityFilter(val priority: String? = null) {
 }
 
 enum class SourceFilter {
-    ALL, WECHAT, WECOM, QQ, DINGTALK, DISCORD, GITHUB, QQ_MAIL, GMAIL, SELF_TEST;
+    ALL, WECHAT, WECOM, QQ, DINGTALK, DISCORD, GITHUB, QQ_MAIL, GMAIL, FEISHU, SLACK, OUTLOOK, CUSTOM, SELF_TEST;
 
     val source get() = name.takeUnless { this == ALL }
     val label get() = source?.let(::sourceName) ?: "全部来源"
@@ -50,6 +50,8 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
     private val output = Channel<Feedback>(Channel.BUFFERED)
     val feedback = output.receiveAsFlow()
     val permissions = MutableStateFlow(NotificationAccessHelper.read(app))
+    val syncManager = container.syncManager
+    val syncSettings = container.syncPreferences.settings
     val settings = container.prefs.settings
     val stats = repo.observeStats().stateIn(viewModelScope, started, MessageStats())
     val events = repo.observeEvents().stateIn(viewModelScope, started, emptyList())
@@ -128,11 +130,7 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateTodo(todo: TodoEntity, title: String, priority: PriorityLevel, deadlineText: String?) = runIoAction {
         if (title.isBlank()) return@runIoAction notice("请填写待办标题")
-        val current = repo.findTodoById(todo.id) ?: return@runIoAction notice("待办已删除")
-        repo.upsertTodo(current.copy(title = title.trim(), priority = priority.name, deadlineText = deadlineText,
-            deadlineAtMillis = DeadlineParser.parseMillis(deadlineText, todo.createdAtMillis),
-            updatedAtMillis = System.currentTimeMillis()))
-        notice("待办已更新")
+        notice(if (repo.editTodo(todo.id, title, priority, deadlineText)) "待办已更新" else "待办已删除")
     }
 
     fun toggleTodoDone(todo: TodoEntity) = runIoAction {
@@ -200,6 +198,7 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
     fun setConversationRule(value: String, action: RuleAction?, target: RuleMatchTarget, source: String?) = runAction {
         if (value.isBlank()) return@runAction
         repo.setConversationRule(value, action, target, source)
+        container.syncPreferences.markRulesEdited()
         notice(when (action) {
             RuleAction.WHITELIST -> "已设为重要白名单"
             RuleAction.KEYWORDS_ONLY -> "已设为仅看关键词"
@@ -229,12 +228,17 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         saveGroupNoise(policy.copy(customMuteKeywords = policy.customMuteKeywords - word))
     }
 
-    fun removeRule(id: Long) = runAction { repo.deleteChatRule(id) }
-    fun addKeyword(word: String) = runAction {
+    private fun changeRules(change: suspend () -> Unit) = runAction {
+        change()
+        container.syncPreferences.markRulesEdited()
+    }
+
+    fun removeRule(id: Long) = changeRules { repo.deleteChatRule(id) }
+    fun addKeyword(word: String) = changeRules {
         if (word.isNotBlank()) repo.insertKeywords(listOf(KeywordRuleEntity(keyword = word.trim())))
     }
-    fun removeKeyword(id: Long) = runAction { repo.deleteKeywordRule(id) }
-    fun resetKeywords() = runAction { repo.resetDefaultKeywords() }
+    fun removeKeyword(id: Long) = changeRules { repo.deleteKeywordRule(id) }
+    fun resetKeywords() = changeRules { repo.resetDefaultKeywords() }
 
     val keywordSuggestions = MutableStateFlow<KeywordGenerationResult?>(null)
 
@@ -260,6 +264,7 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
     fun applyGeneratedKeywords(selected: List<String>, replace: Boolean) = runAction {
         if (selected.none { it.isNotBlank() }) return@runAction
         repo.applyKeywords(selected, replace)
+        container.syncPreferences.markRulesEdited()
         keywordSuggestions.value = null
         notice(if (replace) "已替换关键词" else "已追加关键词，重复项已跳过")
     }
@@ -414,6 +419,7 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clear() = runAction {
         withContext(Dispatchers.IO) {
+            syncManager.logout(revoke = false)
             container.coordinator.clearAll()
             container.prefs.save(ListenerSettings())
             DiagnosticExporter.clearCache(getApplication())
@@ -458,6 +464,7 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         val data = SettingsBackupCodec.decode(json)
         container.gate.withLock {
             repo.replaceRules(data)
+            container.syncPreferences.markRulesEdited()
             ai.keywordsSeeded = true
             ai.setPolicy(data.outboundPolicy)
             ai.saveGroupNoise(data.groupNoisePolicy)

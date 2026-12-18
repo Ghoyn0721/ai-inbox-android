@@ -12,3 +12,6 @@ captures/
 .kotlin/
 *.apk
 ai-inbox-report-*.json
+sync-server/data/
+*.sqlite*
+.jwt-secret

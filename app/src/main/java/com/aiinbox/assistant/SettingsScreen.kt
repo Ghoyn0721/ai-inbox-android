@@ -57,6 +57,7 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
     val keywords by vm.keywords.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val rules by vm.chats.collectAsStateWithLifecycle()
+    val sync by vm.syncSettings.collectAsStateWithLifecycle()
     val corrections by vm.corrections.collectAsStateWithLifecycle()
     val daily by vm.ai.dailyBriefing.collectAsStateWithLifecycle()
     val dnd by vm.ai.dnd.collectAsStateWithLifecycle()
@@ -77,6 +78,12 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
             FolderRow("监听${runtime.label()} · AI ${if (saved.enabled) "运行中" else "已关闭"}",
                 "今日 AI ${usage.todayCalls} 次 · 通知权限${if (permissions.access) "已授权" else "未授权"}",
                 leadingDot = statusColor) { open(ManageRoute.StatusOverview) }
+            FolderDivider()
+            FolderRow(ManageRoute.AccountSync.title, when {
+                !sync.loggedIn -> "登录自托管服务器，连接 Windows 小组件"
+                sync.syncEnabled -> "${sync.username} · 自动同步已开启"
+                else -> "${sync.username} · 手动同步"
+            }, Icons.Default.Person) { open(ManageRoute.AccountSync) }
         }
         FolderGroup("AI 与智能") {
             FolderRow(ManageRoute.AiModel.title, "${saved.model.ifBlank { "未配置模型" }} · $keyStatus",

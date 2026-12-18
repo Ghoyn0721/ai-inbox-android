@@ -67,7 +67,7 @@ interface ListenerEventDao {
 @Database(entities = [CapturedMessageEntity::class, ListenerEventEntity::class, ChatRuleEntity::class,
     KeywordRuleEntity::class, MessageAnalysisEntity::class, AiUsageLogEntity::class,
     TodoEntity::class, DailyBriefingEntity::class, UserCorrectionEntity::class],
-    version = 3, exportSchema = true)
+    version = 4, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun workflow(): WorkflowDao
     abstract fun analysis(): AnalysisDao
@@ -79,7 +79,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun getInstance(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "inbox.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build().also { instance = it }
         }
     }

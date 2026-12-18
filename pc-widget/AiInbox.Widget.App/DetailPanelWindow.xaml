@@ -1,0 +1,122 @@
+<Window x:Class="AiInbox.Widget.App.DetailPanelWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="消息收件箱" Style="{StaticResource Floating}" Width="420" Height="660">
+ <Border CornerRadius="16" BorderThickness="1" BorderBrush="{DynamicResource Outline}" Background="{DynamicResource Canvas}">
+  <DockPanel Margin="18,18,12,8">
+   <Grid DockPanel.Dock="Top" Margin="2,0,0,16">
+    <StackPanel Orientation="Horizontal">
+     <TextBlock Text="消息收件箱" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+     <Border Margin="12,0,0,0" VerticalAlignment="Center" CornerRadius="12" Padding="10,4" Background="{DynamicResource SecondaryContainer}">
+      <TextBlock x:Name="Connection" FontSize="12" Foreground="{DynamicResource OnSecondaryContainer}"/>
+     </Border>
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+     <Button Content="同步" Click="Sync" Margin="0,0,6,0" Background="{DynamicResource PrimaryContainer}" Foreground="{DynamicResource OnPrimaryContainer}"/>
+     <Button Content="收起" Click="Fold" Margin="0,0,6,0"/>
+    </StackPanel>
+   </Grid>
+   <UniformGrid x:Name="Tabs" Columns="4" DockPanel.Dock="Top" Margin="0,0,0,10"/>
+   <TextBlock x:Name="Feedback" DockPanel.Dock="Top" Margin="2,0,8,12" TextWrapping="Wrap" Foreground="{DynamicResource Primary}" Visibility="Collapsed"/>
+   <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
+    <StackPanel Margin="0,0,6,0">
+     <StackPanel x:Name="Brief"/>
+     <StackPanel x:Name="Inbox" Visibility="Collapsed">
+      <WrapPanel x:Name="Priorities"/>
+      <WrapPanel x:Name="Sources" Margin="0,4,0,12"/>
+      <StackPanel x:Name="Rows"/>
+     </StackPanel>
+     <StackPanel x:Name="TodoPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <TextBlock Text="快速添加" Style="{StaticResource Heading}"/>
+        <TextBox x:Name="TodoTitle" MaxLength="4096" ToolTip="待办标题" AutomationProperties.Name="待办标题"/>
+        <TextBlock Text="截止时间（可选，如 2027-01-08 18:00）" Style="{StaticResource Caption}"/>
+        <TextBox x:Name="Deadline" MaxLength="160"/>
+        <DockPanel>
+         <Button DockPanel.Dock="Right" Content="＋ 添加" Click="Add" Background="{DynamicResource Primary}" Foreground="{DynamicResource OnPrimary}" Margin="0,0,0,6"/>
+         <WrapPanel x:Name="TodoPriorities"/>
+        </DockPanel>
+       </StackPanel>
+      </Border>
+      <StackPanel x:Name="TodoRows"/>
+     </StackPanel>
+     <StackPanel x:Name="Settings" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <TextBlock Text="账号与多端同步" Style="{StaticResource Heading}"/>
+        <TextBlock x:Name="Status" Style="{StaticResource Caption}" Margin="0,0,0,12"/>
+        <TextBlock Text="服务器地址 · 公网须用 HTTPS"/>
+        <TextBox x:Name="Server"/>
+        <TextBlock Text="用户名"/>
+        <TextBox x:Name="User" MaxLength="64"/>
+        <TextBlock Text="密码 · 注册至少 8 位"/>
+        <PasswordBox x:Name="Password" MaxLength="256"/>
+        <WrapPanel>
+         <Button x:Name="Login" Content="登录" Click="Authenticate"/>
+         <Button x:Name="Register" Content="注册" Click="Authenticate"/>
+         <Button Content="立即同步" Click="Sync"/>
+         <Button x:Name="Logout" Content="退出登录" Click="SignOut"/>
+        </WrapPanel>
+        <TextBlock x:Name="Devices" Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <TextBlock Text="GitHub 官方通知" Style="{StaticResource Heading}"/>
+        <CheckBox x:Name="GitEnabled" Content="启用 GitHub 通知"/>
+        <TextBlock Text="个人访问令牌 · classic / notifications" Style="{StaticResource Caption}"/>
+        <PasswordBox x:Name="Pat"/>
+        <Button Content="保存并拉取测试" HorizontalAlignment="Left" Click="SaveGit"/>
+        <TextBlock Text="凭据由 Windows 加密。留空沿用，关闭并保存会清除。登录后新通知将上传至当前账号。" Style="{StaticResource Caption}"/>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <TextBlock Text="Discord 官方 Bot" Style="{StaticResource Heading}"/>
+        <CheckBox x:Name="BotEnabled" Content="启用频道轮询"/>
+        <TextBlock Text="仅支持官方 Bot Token，严禁用户自用 Token" TextWrapping="Wrap"/>
+        <PasswordBox x:Name="Bot"/>
+        <TextBlock Text="频道 ID · 英文逗号分隔"/>
+        <TextBox x:Name="Channels"/>
+        <TextBlock Text="重要关键词 · 逗号分隔"/>
+        <TextBox x:Name="Keywords"/>
+        <Button Content="保存并拉取测试" HorizontalAlignment="Left" Click="SaveBot"/>
+        <TextBlock Text="留空沿用加密令牌。关闭并保存会清除。登录后频道消息将同步到当前账号。" Style="{StaticResource Caption}"/>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <TextBlock Text="钉钉 / 飞书 / Slack / 通用 Webhook" Style="{StaticResource Heading}"/>
+        <TextBlock Text="轮换后旧令牌立即失效。测试将写入消息与待办。" Style="{StaticResource Caption}" Margin="0,0,0,10"/>
+        <Button x:Name="Rotate" Content="生成/轮换 Webhook 令牌" Click="Generate" HorizontalAlignment="Left"/>
+        <TextBlock Text="Ingest URL"/>
+        <TextBox x:Name="Url" IsReadOnly="True" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Preview" Style="{StaticResource Caption}"/>
+        <WrapPanel Margin="0,8,0,6">
+         <Button Content="复制 URL" Click="CopyUrl"/>
+         <Button x:Name="Copy" Content="复制 Token" Click="CopyToken"/>
+        </WrapPanel>
+        <WrapPanel>
+         <Button x:Name="DingTest" Content="发送钉钉测试通知" Click="Test"/>
+         <Button x:Name="GitTest" Content="发送 GitHub 测试通知" Click="Test"/>
+        </WrapPanel>
+        <TextBlock x:Name="Instructions" Margin="0,8,0,0" Style="{StaticResource Caption}"/>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <TextBlock Text="外观与挂件" Style="{StaticResource Heading}"/>
+        <UniformGrid Columns="6" x:Name="Swatches" Margin="0,0,0,8"/>
+        <CheckBox x:Name="Dark" Content="深色模式" Click="ChangeAppearance"/>
+        <CheckBox x:Name="Pin" Content="始终置顶" Click="ChangeAppearance"/>
+        <TextBlock Text="挂件透明度"/>
+        <Slider x:Name="Alpha" Minimum=".5" Maximum="1" TickFrequency=".05" IsSnapToTickEnabled="True" Margin="0,12,0,0"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </StackPanel>
+   </ScrollViewer>
+  </DockPanel>
+ </Border>
+</Window>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Android domain rules cannot express RFC1918 CIDRs. Each HTTP client
+         validates its own destination and disables redirects before sending. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

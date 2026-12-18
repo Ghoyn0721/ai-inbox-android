@@ -107,3 +107,18 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         db.execSQL("CREATE INDEX index_user_corrections_createdAtMillis ON user_corrections (createdAtMillis)")
     }
 }
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE captured_messages ADD COLUMN syncId TEXT")
+        db.execSQL("ALTER TABLE captured_messages ADD COLUMN originPlatform TEXT NOT NULL DEFAULT 'android'")
+        db.execSQL("ALTER TABLE captured_messages ADD COLUMN externalUrl TEXT")
+        db.execSQL("ALTER TABLE captured_messages ADD COLUMN updatedAtMillis INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("UPDATE captured_messages SET updatedAtMillis = lastSeenAtMillis")
+        db.execSQL("CREATE UNIQUE INDEX index_captured_messages_syncId ON captured_messages(syncId)")
+        db.execSQL("ALTER TABLE todos ADD COLUMN syncId TEXT")
+        db.execSQL("CREATE UNIQUE INDEX index_todos_syncId ON todos(syncId)")
+        db.execSQL("ALTER TABLE daily_briefings ADD COLUMN updatedAtMillis INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("UPDATE daily_briefings SET updatedAtMillis = generatedAtMillis")
+    }
+}

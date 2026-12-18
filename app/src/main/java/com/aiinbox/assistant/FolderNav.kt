@@ -37,6 +37,7 @@ sealed interface ManageRoute {
         override val parent: ManageRoute = Root
     ) : ManageRoute
 
+    data object AccountSync : Page("account-sync", "账号与电脑同步")
     data object SetupGuide : Page("setup-guide", "新手配置向导")
     data object AiModel : Page("model", "模型与密钥")
     data object AiBudget : Page("budget", "用量与预算")
@@ -68,7 +69,7 @@ sealed interface ManageRoute {
 
     companion object {
         private val routes by lazy {
-            listOf(Root, SetupGuide, AiModel, AiBudget, BatchAndEscalation, Corrections, ProfileAndKeywords,
+            listOf(Root, AccountSync, SetupGuide, AiModel, AiBudget, BatchAndEscalation, Corrections, ProfileAndKeywords,
                 Sources, RulesHub, AlertsHub, BriefingAndDnd, TodoReminderSettings,
                 Appearance, StatusOverview, Storage, ProfileEditor, KeywordList, ChatRulesList,
                 GroupNoiseFilter, RecentChats, AlertChannelDetail(PriorityLevel.P0), AlertChannelDetail(PriorityLevel.P1),

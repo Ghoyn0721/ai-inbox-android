@@ -1,6 +1,7 @@
 package com.aiinbox.core.database
 
 import android.content.Context
+import java.util.UUID
 import androidx.room.withTransaction
 import com.aiinbox.core.contract.*
 import com.aiinbox.core.contract.ListenerEventType.*
@@ -51,6 +52,206 @@ class InboxRepository(
 ) : AnalysisDao by db.analysis(), WorkflowDao by db.workflow() {
     constructor(context: Context) : this(AppDatabase.getInstance(context))
 
+    // Only local writes notify the scheduler. Pulls use the underlying DAOs directly.
+    var onSyncChange: () -> Unit = {}
+    var onSyncDelete: (kind: String, syncId: String, updatedAt: Long) -> Unit = { _, _, _ -> }
+
+    override suspend fun upsertAnalysis(entity: MessageAnalysisEntity) {
+        db.withTransaction {
+            db.analysis().upsertAnalysis(entity)
+            touchMessage(entity.messageId, System.currentTimeMillis())
+        }
+        if (entity.priority == "P0" || entity.priority == "P1" || entity.actionRequired) onSyncChange()
+    }
+
+    override suspend fun upsertBriefing(entity: DailyBriefingEntity): Long = db.withTransaction {
+        // Generation can span a complete sync. Stamp the local write at commit time.
+        val previous = findBriefingByDate(entity.briefingDate)
+        val stamp = maxOf(System.currentTimeMillis(), entity.generatedAtMillis, (previous?.updatedAtMillis ?: -1) + 1)
+        db.workflow().upsertBriefing(entity.copy(updatedAtMillis = stamp))
+    }
+
+    suspend fun editTodo(id: Long, title: String, priority: PriorityLevel, deadline: String?): Boolean =
+        db.withTransaction {
+            val current = findTodoById(id) ?: return@withTransaction false
+            upsertTodo(current.copy(title = title.trim(), priority = priority.name, deadlineText = deadline,
+                deadlineAtMillis = DeadlineParser.parseMillis(deadline, current.createdAtMillis),
+                updatedAtMillis = System.currentTimeMillis()))
+            true
+        }
+
+    override suspend fun upsertTodo(todo: TodoEntity): Long {
+        val id = db.withTransaction {
+            val old = if (todo.id == 0L) null else findTodoById(todo.id)
+            val stamp = maxOf(System.currentTimeMillis(), todo.updatedAtMillis, (old?.updatedAtMillis ?: -1) + 1)
+            db.workflow().upsertTodo(todo.copy(updatedAtMillis = stamp,
+                syncId = old?.syncId ?: todo.syncId ?: UUID.randomUUID().toString()))
+        }
+        onSyncChange()
+        return id
+    }
+
+    override suspend fun markDone(id: Long, now: Long) {
+        db.workflow().markDone(id, now)
+        onSyncChange()
+    }
+
+    override suspend fun reopen(id: Long, now: Long) {
+        db.workflow().reopen(id, now)
+        onSyncChange()
+    }
+
+    override suspend fun snooze(id: Long, untilMillis: Long, now: Long) {
+        db.workflow().snooze(id, untilMillis, now)
+        onSyncChange()
+    }
+
+    override suspend fun wakeSnoozed(now: Long): Int =
+        db.workflow().wakeSnoozed(now).also { if (it > 0) onSyncChange() }
+
+    override suspend fun deleteTodo(id: Long) {
+        db.withTransaction {
+            val todo = findTodoById(id) ?: return@withTransaction
+            todo.syncId?.let { onSyncDelete("todo", it, maxOf(System.currentTimeMillis(), todo.updatedAtMillis + 1)) }
+            db.workflow().deleteTodo(id)
+        }
+        onSyncChange()
+    }
+
+    override suspend fun deleteMessage(messageId: Long) {
+        db.withTransaction {
+            val m = findMessageWithAnalysis(messageId)?.message ?: return@withTransaction
+            m.syncId?.let { onSyncDelete("message", it, maxOf(System.currentTimeMillis(), m.updatedAtMillis + 1)) }
+            db.analysis().deleteMessage(messageId)
+        }
+        onSyncChange()
+    }
+
+    private suspend fun messageKey(m: CapturedMessageEntity): String {
+        m.syncId?.let { return it }
+        val key = UUID.nameUUIDFromBytes("message/${m.id}/${m.firstSeenAtMillis}/${m.dedupeFingerprint}".toByteArray())
+        return key.toString().also { assignMessageSyncId(m.id, it) }
+    }
+
+    suspend fun outgoingMessages(since: Long, scope: SyncScope, afterId: Long, limit: Int) = db.withTransaction {
+        modifiedMessages(since, scope == SyncScope.ALL_MESSAGES, afterId, limit).map { (m, a) ->
+            m.id to SyncMessageDto(messageKey(m), m.sourceType, m.chatType, m.conversationLabel,
+                m.groupName, m.sender, m.body, m.receivedAtMillis, a?.priority, a?.status, a?.summary,
+                a?.reason, a?.actionRequired == true, a?.suggestedAction, a?.deadline, a?.confidence,
+                m.externalUrl, m.originPlatform, m.updatedAtMillis)
+        }
+    }
+
+    suspend fun outgoingTodos(since: Long, afterId: Long, limit: Int) = db.withTransaction {
+        modifiedTodos(since, afterId, limit).map { t ->
+            val key = t.syncId ?: UUID.nameUUIDFromBytes("todo/${t.id}/${t.createdAtMillis}".toByteArray())
+                .toString().also { assignTodoSyncId(t.id, it) }
+            val source = t.sourceMessageId?.let { findMessageWithAnalysis(it)?.message }?.let { messageKey(it) }
+            t.id to SyncTodoDto(key, source, t.title.replace(Regex("[\\x00-\\x1f]"), " ").trim().take(4096),
+                t.priority, t.status, t.deadlineText, t.deadlineAtMillis, t.snoozedUntilMillis,
+                t.isManual, t.createdAtMillis, t.updatedAtMillis)
+        }
+    }
+
+    // Match by stable keys inside the write transaction. Never REPLACE a message:
+    // deleting and reinserting would detach its todo and cascade its analysis.
+    private suspend fun applyMessage(row: SyncMessageDto) {
+        val existing = findMessageBySyncId(row.syncId)
+        val old = existing?.message
+        if (old != null && old.updatedAtMillis >= row.updatedAtMillis) return
+        if (row.deleted) {
+            if (old != null) db.analysis().deleteMessage(old.id)
+            return
+        }
+        val blank = row.body.isNullOrBlank()
+        val base = old ?: CapturedMessageEntity(
+            sourceType = row.sourceType, packageName = "sync.hub", notificationKey = row.syncId,
+            notificationId = 0, notificationTag = null, groupKey = null, chatType = row.chatType,
+            conversationLabel = null, groupName = null, sender = null, body = null, rawTitle = null,
+            rawText = null, receivedAtMillis = row.receivedAtMillis, sourceMessageTimeMillis = null,
+            foldedCount = null, captureStatus = "PARTIAL", contentKind = "EMPTY", parseNotes = null,
+            diagnosticMetaJson = "{}", dedupeFingerprint = "hub/${row.syncId}",
+            firstSeenAtMillis = row.receivedAtMillis, lastSeenAtMillis = row.receivedAtMillis, syncId = row.syncId)
+        val message = base.copy(sourceType = row.sourceType, chatType = row.chatType,
+            conversationLabel = row.conversationLabel, groupName = row.groupName, sender = row.sender,
+            body = row.body, receivedAtMillis = row.receivedAtMillis, originPlatform = row.originPlatform,
+            externalUrl = row.externalUrl, updatedAtMillis = row.updatedAtMillis,
+            captureStatus = if (blank) "PARTIAL" else "COMPLETE", contentKind = if (blank) "EMPTY" else "TEXT")
+        val id = if (old == null) messages.insert(message) else {
+            updateSyncedMessage(message)
+            old.id
+        }
+        if (row.analysisStatus == null && row.priority == null && row.summary == null && row.reason == null &&
+            !row.actionRequired && row.suggestedAction == null && row.deadline == null && row.confidence == null) {
+            deleteAnalysis(id)
+        } else {
+            db.analysis().upsertAnalysis(MessageAnalysisEntity(id, "hub/${row.syncId}",
+                row.analysisStatus ?: "ANALYZED", row.updatedAtMillis, row.priority, row.summary, row.reason,
+                row.actionRequired, row.suggestedAction, row.deadline, confidence = row.confidence,
+                alertNotifiedAtMillis = existing?.analysis?.alertNotifiedAtMillis))
+        }
+    }
+
+    suspend fun applySyncPage(page: SyncPullResult, pending: Map<String, String>,
+        deleted: (String) -> Map<String, Long>): Map<String, String> = db.withTransaction {
+            // Read local deletion clocks after obtaining the Room write lock.
+            val removedMessages = deleted("message")
+            val removedTodos = deleted("todo")
+            for (row in page.messages) {
+                if ((removedMessages[row.syncId] ?: -1) < row.updatedAtMillis) applyMessage(row)
+            }
+            val links = pending.toMutableMap()
+            for (row in page.todos) {
+                if ((removedTodos[row.syncId] ?: -1) >= row.updatedAtMillis) continue
+                val old = findTodoBySyncId(row.syncId)
+                if (old != null && old.updatedAtMillis >= row.updatedAtMillis) {
+                    // Rebuild a pending link if the app stopped after committing the page to Room.
+                    if (old.updatedAtMillis == row.updatedAtMillis && old.sourceMessageId == null) {
+                        row.sourceMessageSyncId?.let { links[row.syncId] = it }
+                    }
+                    continue
+                }
+                links.remove(row.syncId)
+                if (row.deleted) {
+                    if (old != null) db.workflow().deleteTodo(old.id)
+                    continue
+                }
+                val source = row.sourceMessageSyncId?.let { findMessageBySyncId(it)?.message?.id }
+                val available = source?.takeIf {
+                    val owner = findTodoBySourceMessageId(it)
+                    owner == null || owner.syncId == row.syncId
+                }
+                if (row.sourceMessageSyncId != null && available == null) {
+                    links[row.syncId] = requireNotNull(row.sourceMessageSyncId)
+                }
+                val keepReminder = old != null && old.deadlineAtMillis == row.deadlineAtMillis && old.status == row.status
+                db.workflow().upsertTodo(TodoEntity(old?.id ?: 0, available, row.isManual, row.title,
+                    row.priority, row.status, row.deadlineText, row.deadlineAtMillis, row.snoozedUntilMillis,
+                    if (keepReminder) old?.lastRemindedAtMillis else null,
+                    if (keepReminder) old?.remindCount ?: 0 else 0, row.createdAtMillis, row.updatedAtMillis, row.syncId))
+            }
+            // The server pages changes by sequence, so a parent may arrive on a later page.
+            for ((todoKey, sourceKey) in links.toMap()) {
+                val todo = findTodoBySyncId(todoKey)
+                if (todo == null || todo.sourceMessageId != null) {
+                    links.remove(todoKey)
+                    continue
+                }
+                val source = findMessageBySyncId(sourceKey)?.message ?: continue
+                if (findTodoBySourceMessageId(source.id) == null) {
+                    db.workflow().upsertTodo(todo.copy(sourceMessageId = source.id))
+                    links.remove(todoKey)
+                }
+            }
+            for (row in page.briefings) {
+                val old = findBriefingByDate(row.briefingDate)
+                if (old != null && old.updatedAtMillis >= row.updatedAtMillis) continue
+                saveBriefing(DailyBriefingEntity(old?.id ?: 0, row.briefingDate, row.headline,
+                    row.contentJson, row.fromAi, row.createdAtMillis, row.updatedAtMillis))
+            }
+            links
+        }
+
     private val messages = db.messages()
     private val events = db.events()
 
@@ -64,6 +265,16 @@ class InboxRepository(
         val existing = keywordRules().mapTo(mutableSetOf()) { it.keyword.lowercase() }
         insertKeywords(words.filterNot { it.lowercase() in existing }.map { KeywordRuleEntity(keyword = it) })
     }
+
+    suspend fun replaceSyncedRules(expected: SettingsBackupData, replacement: SettingsBackupData): Boolean =
+        db.withTransaction {
+            val current = filterContext(AiOutboundPolicy.ALL_EXCEPT_BLACKLIST)
+            if (current.chatRules != expected.chatRules || current.keywordRules != expected.keywords) {
+                return@withTransaction false
+            }
+            replaceRules(replacement)
+            true
+        }
 
     suspend fun replaceRules(backup: SettingsBackupData) = db.withTransaction {
         clearKeywords()
@@ -229,7 +440,11 @@ class InboxRepository(
         val reason = "用户纠正优先级"
         val entity = (item.analysis ?: MessageAnalysisEntity(m.id, m.dedupeFingerprint,
             AnalysisStatus.LOCAL_FALLBACK.name, now, isFallback = true)).copy(priority = priority.name, reason = reason)
-        if (item.analysis == null) upsertAnalysis(entity) else overrideAnalysisPriority(m.id, priority.name, reason)
+        if (item.analysis == null) upsertAnalysis(entity) else {
+            overrideAnalysisPriority(m.id, priority.name, reason)
+            touchMessage(m.id, now)
+            onSyncChange()
+        }
         log(USER_CORRECTED, reason, null, priority.name)
         if (priority == PriorityLevel.P0 || priority == PriorityLevel.P1) syncTodoAndLog(item, entity)
     }

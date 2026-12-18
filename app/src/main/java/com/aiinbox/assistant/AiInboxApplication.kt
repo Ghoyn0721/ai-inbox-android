@@ -5,6 +5,10 @@ import android.content.Context
 import com.aiinbox.assistant.analysis.AnalysisCoordinator
 import com.aiinbox.assistant.notification.PriorityAlertNotifier
 import com.aiinbox.assistant.security.ApiKeyVault
+import com.aiinbox.assistant.security.SyncTokenVault
+import com.aiinbox.assistant.sync.SyncManager
+import com.aiinbox.assistant.sync.SyncPreferences
+import com.aiinbox.core.ai.HubSyncClient
 import com.aiinbox.assistant.work.DailyBriefingManager
 import com.aiinbox.assistant.work.TodoReminderRunner
 import com.aiinbox.assistant.work.WorkflowScheduler
@@ -21,6 +25,7 @@ class AiInboxApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         WorkflowScheduler.scheduleAll(this, container.ai)
+        WorkflowScheduler.scheduleSync(this, container.syncPreferences.settings.value.syncEnabled)
         WorkflowScheduler.scheduleRecovery(this)
         container.submit { container.coordinator.runRetentionCleanupIfNeeded() }
     }
@@ -31,6 +36,18 @@ class AppContainer(context: Context) {
     val repository = InboxRepository(context)
     val ai = AiPreferences(context)
     val vault = ApiKeyVault(context)
+    val syncPreferences = SyncPreferences(context)
+    val syncManager = SyncManager(context, syncPreferences, SyncTokenVault(context), HubSyncClient(), repository) {
+        if (vault.hasApiKey()) checkNotNull(vault.getApiKey(ai.config.value.baseUrl)) else null
+    }
+
+    init {
+        repository.onSyncChange = {
+            if (syncPreferences.settings.value.syncEnabled) WorkflowScheduler.enqueueImmediateSync(context)
+        }
+        repository.onSyncDelete = syncPreferences::queueDelete
+    }
+
     val analyzer = OpenAiCompatibleAnalyzer()
     val notifier = PriorityAlertNotifier(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

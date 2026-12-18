@@ -1,0 +1,15 @@
+<Project>
+  <!-- A newer SDK can request a different .NET 8 targeting pack patch than the installed 8 SDK. -->
+  <PropertyGroup Condition="Exists('$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Ref')">
+    <LocalNet8Paths>$([System.IO.Directory]::GetDirectories('$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Ref', '8.0.*'))</LocalNet8Paths>
+    <LocalNet8Pack Condition="'$(LocalNet8Paths)' != ''">$([System.IO.Path]::GetFileName($(LocalNet8Paths.Split(';').GetValue(0))))</LocalNet8Pack>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LocalNet8Pack)' != ''">
+    <KnownFrameworkReference Update="@(KnownFrameworkReference)">
+      <TargetingPackVersion Condition="'%(TargetFramework)' == 'net8.0' and !Exists('$(NetCoreTargetingPackRoot)/%(TargetingPackName)/%(TargetingPackVersion)')">$(LocalNet8Pack)</TargetingPackVersion>
+    </KnownFrameworkReference>
+    <KnownAppHostPack Update="@(KnownAppHostPack)">
+      <AppHostPackVersion Condition="'%(TargetFramework)' == 'net8.0' and !Exists('$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Host.$(NETCoreSdkRuntimeIdentifier)/%(AppHostPackVersion)')">$(LocalNet8Pack)</AppHostPackVersion>
+    </KnownAppHostPack>
+  </ItemGroup>
+</Project>

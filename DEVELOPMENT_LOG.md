@@ -1,5 +1,24 @@
 # 开发日志
 
+## 2026-12-18（Phase 5 跨端账号同步服务、Windows 桌面挂件与安卓同步客户端 · 0.5.0-hub，versionCode 11）
+
+- **零外部依赖账号与多端同步服务（`sync-server/`）**：基于 Node.js 24 原生 `node:sqlite`、`node:http`、`node:crypto` 实现完整 `hub-sync-contract-v1` 协议，包含 `scrypt` 随机盐密码哈希、HS256 30 天可吊销 JWT、IP 滑动窗口登录限流、单调 `serverSeq` 分页增量拉取、按 `updatedAtMillis` 的 LWW 冲突解决、凭证防泄漏校验，以及官方 GitHub / 钉钉 / Discord / 飞书 / Slack Webhook 接收与自动待办提取。14/14 集成测试全过。
+- **Windows 原生 .NET 8 WPF 桌面挂件（`pc-widget/`）**：零外部 NuGet 依赖，拆分为 `AiInbox.Widget.Core`、`AiInbox.Widget.App` 与 `AiInbox.Widget.Tests`；实现极简可拖动磁吸悬浮胶囊、Windows 系统托盘、展开式四栏扁平面板（与安卓端一致的 6 套扁平主题色 + 浅/深色）、Windows DPAPI 凭据加密、官方 GitHub Notifications API 轮询、官方 Discord Bot API 轮询（严禁用户自用 Token）及钉钉/飞书/Slack Webhook 接入与一键测试。Release 编译 0 错误 0 警告，11/11 测试全过（含真实 Node `sync-server` + 模拟安卓对端联调），便携压缩包仅 `0.17 MB`。
+- **Android 账号同步客户端（`v0.5.0-hub`，versionCode 11）**：Room 经显式 `MIGRATION_3_4` 升级至 `version = 4`（导出 `4.json`，`identityHash = 267a7bd674eaffb382d7e1acf10938a2`，新增 `syncId`、`originPlatform`、`externalUrl`、`updatedAtMillis`）；新增独立 Android Keystore AES-256-GCM 令牌库 `SyncTokenVault`（`sync_secrets.xml` 已排除系统备份）、`HubSyncClient`（公网强制 HTTPS、局域网 RFC1918/localhost 允许 HTTP 且禁用重定向）、`SyncManager`、`SyncWorker` 与「管理 → 账号与电脑同步」（管理路由扩至 25 个），并补充飞书/Slack/Outlook/自定义跨端来源展示。
+- **主机验证**：Android 离线全量 Gradle 构建 `BUILD SUCCESSFUL in 2m 8s`（**0 Kotlin 编译警告**，**91/91 单元测试通过**，Debug APK `10,877,819` 字节 / `10.37 MB`，SHA-256 `2cfe45e2dc28b22a520583792e574c2117f991d7718528c49d9c12443f8154b2`）；`sync-server` 14/14 通过；`pc-widget` 11/11 通过。真机 Wi-Fi 实测、真实第三方 GitHub/Discord/钉钉账号联调留待用户真机验证。
+
+---
+
+## 2026-12-18（Phase 4 稳定性加固、新手配置向导与来源扩展 · 0.4.0-phase4，versionCode 10）
+
+- **4 步新手配置向导（`OnboardingScreen.kt`）**：首次安装无权限时自动引导，涵盖核心权限状态检测与跳转、消息来源与生活防打扰预设一键生词、可选本地/AI 分级配置（内置剪贴板粘贴与连接探测）以及 OEM 后台保活检查清单；同时注册 `ManageRoute.SetupGuide`（总计 24 个路由），随时可从「管理」重新进入。
+- **稳定性与上下文增强**：新增 `AnalysisRecoveryWorker`（`NetworkType.CONNECTED` + 指数退避）与启动孤儿清扫，断网/进程被杀后自动补齐分析；AI 请求新增最多 3 条 5 分钟内过滤后同会话前文 `recentContext`（保持截止时间逐字摘录底线）；待办提取新增 12 小时同会话相似待办合并与截止时间更新。
+- **中文口语截止时间解析、通知快捷操作与零密钥备份**：`DeadlineParser` 保守扩展支持 `本周五 18:00`、`下周一前`、`今晚八点半`、`明早十点` 等表达并严拒模糊词；新增非导出 `NotificationActionReceiver` 为待办提醒挂接「标记完成 / 延迟 1 小时」、为重要弹窗挂接「加入待办」；新增 `SettingsBackupCodec`（内置密钥正则拦截与 1 MiB 限制）在「存储与数据清理」提供 SAF JSON 导出/导入。
+- **统一来源扩展**：新增 `钉钉`、`Discord`、`GitHub` 通知监听、私聊保护、仪表盘统计与 AI 提示词适配。
+- **主机验证**：Room 保持 v3 零表变更，离线全量构建 `BUILD SUCCESSFUL in 1m 57s`（0 警告），**86/86 单元测试通过**，APK `10,762,606` 字节（`10.26 MB`，SHA-256 `acce4efcceffa7e4ad81a92a5cb5572b08541dbaebb3c03447e5a521b76cb4fd`）。
+
+---
+
 ## 2026-12-18（Phase 3.1 私聊免屏蔽保护与生活场景化群聊注水屏蔽 · 0.3.1-phase3，versionCode 9）
 
 - **私聊免屏蔽保护（默认开启）**：响应真实使用体验反馈，微信、企业微信、QQ 的私聊消息在开启保护时永不触发群聊注水屏蔽，也不受黑名单与「仅白名单」门控拦截；邮件来源（QQ 邮箱 / Gmail）继续沿用独立规则，避免误放广告邮件。

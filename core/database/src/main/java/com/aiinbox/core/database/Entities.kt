@@ -1,12 +1,14 @@
 package com.aiinbox.core.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.aiinbox.core.contract.NormalizedMessage
 
 @Entity(tableName = "captured_messages", indices = [
-    Index("receivedAtMillis"), Index("sourceType"), Index("dedupeFingerprint"), Index("captureStatus")
+    Index("receivedAtMillis"), Index("sourceType"), Index("dedupeFingerprint"), Index("captureStatus"),
+    Index(value = ["syncId"], unique = true)
 ])
 data class CapturedMessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -33,10 +35,15 @@ data class CapturedMessageEntity(
     val dedupeFingerprint: String,
     val duplicateCount: Int = 0,
     val firstSeenAtMillis: Long,
-    val lastSeenAtMillis: Long
+    val lastSeenAtMillis: Long,
+    val syncId: String? = null,
+    @ColumnInfo(defaultValue = "'android'") val originPlatform: String = "android",
+    val externalUrl: String? = null,
+    @ColumnInfo(defaultValue = "0") val updatedAtMillis: Long = lastSeenAtMillis
 )
 
 internal fun NormalizedMessage.toEntity(fingerprint: String, now: Long) = CapturedMessageEntity(
+    syncId = java.util.UUID.randomUUID().toString(),
     sourceType = sourceType.name,
     packageName = packageName,
     notificationKey = notificationKey,
