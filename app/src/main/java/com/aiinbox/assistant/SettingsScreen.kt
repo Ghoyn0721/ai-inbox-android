@@ -50,7 +50,7 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
     val preset by vm.ai.themePreset.collectAsStateWithLifecycle()
     val mode by vm.ai.darkMode.collectAsStateWithLifecycle()
     val saved by vm.ai.config.collectAsStateWithLifecycle()
-    val policy by vm.ai.policy.collectAsStateWithLifecycle()
+    val noise by vm.ai.groupNoise.collectAsStateWithLifecycle()
     val days by vm.ai.retentionDays.collectAsStateWithLifecycle()
     val keyStatus by vm.keyStatus.collectAsStateWithLifecycle()
     val profile by vm.ai.userStatusProfile.collectAsStateWithLifecycle()
@@ -69,7 +69,7 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
         runtime.connectionStatus == ConnectionStatus.CONNECTED -> sourceDisplay("WECHAT").foreground
         else -> priorityDisplay("P1").accent
     }
-    val outbound = if (policy == AiOutboundPolicy.ALL_EXCEPT_BLACKLIST) "黑名单外全部允许" else "仅白名单"
+    val protection = "私聊保护${if (noise.protectDirectChats) "开" else "关"} · 群滤噪${if (noise.enabled) "开" else "关"}"
     Column(Modifier.verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Text("管理", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -100,7 +100,7 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
             FolderRow(ManageRoute.Sources.title, "已开启 ${settings.enabledSourceCount} 项消息来源",
                 Icons.Default.Email) { open(ManageRoute.Sources) }
             FolderDivider()
-            FolderRow(ManageRoute.RulesHub.title, "$outbound · ${rules.size} 条规则",
+            FolderRow(ManageRoute.RulesHub.title, "$protection · ${rules.size} 条规则",
                 Icons.Default.Lock) { open(ManageRoute.RulesHub) }
             FolderDivider()
             FolderRow(ManageRoute.AlertsHub.title,

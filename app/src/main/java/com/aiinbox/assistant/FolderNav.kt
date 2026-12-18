@@ -43,7 +43,7 @@ sealed interface ManageRoute {
     data object Corrections : Page("corrections", "纠错记录与偏好")
     data object ProfileAndKeywords : Page("profile", "画像与关键词")
     data object Sources : Page("sources", "采集来源")
-    data object RulesHub : Page("rules", "外发与黑白名单")
+    data object RulesHub : Page("rules", "屏蔽与黑白名单")
     data object AlertsHub : Page("alerts", "弹窗与铃声提醒")
     data object BriefingAndDnd : Page("briefing-dnd", "每日简报与勿扰")
     data object TodoReminderSettings : Page("todo-reminders", "待办截止提醒")
@@ -53,8 +53,9 @@ sealed interface ManageRoute {
 
     data object ProfileEditor : Page("profile-editor", "个人状态与自动生词", ProfileAndKeywords)
     data object KeywordList : Page("keywords", "已启用关键词", ProfileAndKeywords)
-    data object ChatRulesList : Page("chat-rules", "会话黑白名单", RulesHub)
-    data object RecentChats : Page("recent", "最近会话快速添加", RulesHub)
+    data object ChatRulesList : Page("chat-rules", "全部会话规则", RulesHub)
+    data object GroupNoiseFilter : Page("group-noise", "群聊注水屏蔽", RulesHub)
+    data object RecentChats : Page("recent", "按群聊快速分级", RulesHub)
     data class AlertChannelDetail(val priority: PriorityLevel) :
         Page("alert-${priority.name}", "${priority.name} 提醒设置", AlertsHub) {
         init {
@@ -69,7 +70,7 @@ sealed interface ManageRoute {
             listOf(Root, AiModel, AiBudget, BatchAndEscalation, Corrections, ProfileAndKeywords,
                 Sources, RulesHub, AlertsHub, BriefingAndDnd, TodoReminderSettings,
                 Appearance, StatusOverview, Storage, ProfileEditor, KeywordList, ChatRulesList,
-                RecentChats, AlertChannelDetail(PriorityLevel.P0), AlertChannelDetail(PriorityLevel.P1),
+                GroupNoiseFilter, RecentChats, AlertChannelDetail(PriorityLevel.P0), AlertChannelDetail(PriorityLevel.P1),
                 EventLogs, DiagnosticsExport).associateBy { it.key }
         }
 

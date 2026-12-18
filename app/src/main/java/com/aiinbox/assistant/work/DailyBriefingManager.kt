@@ -30,7 +30,7 @@ class DailyBriefingManager(
         if (!force) repo.findBriefingByDate(day)?.let { return@withLock it }
         val start = now.toLocalDate().atStartOfDay(now.zone).toInstant().toEpochMilli()
         val rows = repo.findMessagesSinceWithAnalysis(start).filter { it.message.receivedAtMillis <= millis }
-        val rules = repo.filterContext(prefs.policy.value)
+        val rules = repo.filterContext(prefs.policy.value, prefs.groupNoise.value)
         fun eligible(row: MessageWithAnalysis) = MessageFilterEngine.evaluate(row.message.normalized(), rules).sendToAi
         val allowed = rows.associate { it.message.id to eligible(it) }
         val messages = rows.mapNotNull { (m, a) ->

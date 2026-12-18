@@ -3,7 +3,7 @@ package com.aiinbox.core.database
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
-private const val INCOMPLETE = """m.captureStatus != 'COMPLETE' OR a.status IS NULL
+private const val INCOMPLETE = """a.status IS NULL OR (a.status != 'LOCAL_FILTERED' AND m.captureStatus != 'COMPLETE')
     OR a.status IN ('PENDING','FAILED','LOCAL_FALLBACK','SKIPPED')"""
 
 private const val JOINED = """SELECT m.*, a.* FROM captured_messages AS m
@@ -88,7 +88,11 @@ interface AnalysisDao {
     @Query("DELETE FROM captured_messages WHERE receivedAtMillis < :cutoffMillis")
     suspend fun deleteMessagesOlderThan(cutoffMillis: Long): Int
 
-    @Query("""SELECT sourceType, conversationLabel FROM captured_messages
+    @Query("""SELECT sourceType, conversationLabel,
+        CASE WHEN SUM(CASE WHEN chatType = 'GROUP' THEN 1 ELSE 0 END) > 0 THEN 'GROUP'
+             WHEN SUM(CASE WHEN chatType = 'DIRECT' THEN 1 ELSE 0 END) > 0 THEN 'DIRECT'
+             ELSE 'UNKNOWN' END AS chatType
+        FROM captured_messages
         WHERE conversationLabel IS NOT NULL AND trim(conversationLabel) != ''
         GROUP BY sourceType, conversationLabel ORDER BY MAX(receivedAtMillis) DESC LIMIT :limit""")
     fun observeRecentConversations(limit: Int = 30): Flow<List<ConversationCandidate>>

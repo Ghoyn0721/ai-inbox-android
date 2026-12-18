@@ -12,14 +12,15 @@ class FolderNavTest {
         BriefingAndDnd, TodoReminderSettings)
     private val children = mapOf(
         ProfileAndKeywords to listOf(ProfileEditor, KeywordList),
-        RulesHub to listOf(ChatRulesList, RecentChats),
+        RulesHub to listOf(ChatRulesList, GroupNoiseFilter, RecentChats),
         AlertsHub to listOf(AlertChannelDetail(PriorityLevel.P0), AlertChannelDetail(PriorityLevel.P1)),
         StatusOverview to listOf(EventLogs, DiagnosticsExport)
     )
 
     @Test fun stableKeysRestoreEveryPage() {
         val routes = listOf(Root) + folders + children.values.flatten()
-        assertEquals(22, routes.map { it.key }.distinct().size)
+        assertEquals(23, routes.map { it.key }.distinct().size)
+        assertEquals(GroupNoiseFilter, ManageRoute.fromKey("group-noise"))
         routes.forEach { assertEquals(it, ManageRoute.fromKey(it.key)) }
         listOf(null, "", "missing", "alert-P2").forEach { assertEquals(Root, ManageRoute.fromKey(it)) }
     }

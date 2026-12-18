@@ -1,7 +1,7 @@
 package com.aiinbox.core.contract
 
 enum class PriorityLevel { P0, P1, P2, P3 }
-enum class AnalysisStatus { PENDING, ANALYZED, CACHE_HIT, SKIPPED, LOCAL_FALLBACK, FAILED }
+enum class AnalysisStatus { PENDING, ANALYZED, CACHE_HIT, SKIPPED, LOCAL_FILTERED, LOCAL_FALLBACK, FAILED }
 
 enum class AiProviderPreset(val id: String, val label: String, val baseUrl: String, val model: String) {
     DEEPSEEK("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),

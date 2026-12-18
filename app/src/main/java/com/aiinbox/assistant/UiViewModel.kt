@@ -195,10 +195,36 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         notice("消息已删除")
     }
 
-    fun addRule(value: String, action: RuleAction, target: RuleMatchTarget, source: String?) = runAction {
+    fun setConversationRule(value: String, action: RuleAction?, target: RuleMatchTarget, source: String?) = runAction {
         if (value.isBlank()) return@runAction
-        repo.upsertChatRule(ChatRuleEntity(value = value.trim(), action = action.name, target = target.name, sourceType = source))
-        notice(if (action == RuleAction.BLACKLIST) "已加入黑名单" else "已加入白名单")
+        repo.setConversationRule(value, action, target, source)
+        notice(when (action) {
+            RuleAction.WHITELIST -> "已设为重要白名单"
+            RuleAction.KEYWORDS_ONLY -> "已设为仅看关键词"
+            RuleAction.BLACKLIST -> "已屏蔽该会话"
+            null -> "已恢复默认规则"
+        })
+    }
+
+    fun saveGroupNoise(policy: GroupNoisePolicy) = ai.saveGroupNoise(policy)
+
+    fun addGroupMuteKeyword(word: String) = appendMuteWords(listOf(word))
+    fun addGroupMutePack(pack: GroupNoiseLifePack) = appendMuteWords(pack.keywords)
+
+    private fun appendMuteWords(words: List<String>) {
+        val policy = ai.groupNoise.value
+        saveGroupNoise(policy.copy(customMuteKeywords = policy.customMuteKeywords + words))
+        val count = ai.groupNoise.value.customMuteKeywords.size - policy.customMuteKeywords.size
+        notice(when {
+            count == 0 -> "屏蔽词已存在"
+            !policy.enabled -> "已添加 $count 个屏蔽词，开启群聊注水屏蔽后生效"
+            else -> "已添加 $count 个群聊屏蔽词"
+        })
+    }
+
+    fun removeGroupMuteKeyword(word: String) {
+        val policy = ai.groupNoise.value
+        saveGroupNoise(policy.copy(customMuteKeywords = policy.customMuteKeywords - word))
     }
 
     fun removeRule(id: Long) = runAction { repo.deleteChatRule(id) }

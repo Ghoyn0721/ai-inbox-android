@@ -51,6 +51,34 @@ class AiPreferences(context: Context) {
     ))
     private val policyState = MutableStateFlow(AiOutboundPolicy.valueOf(
         prefs.getString("policy", null) ?: AiOutboundPolicy.ALL_EXCEPT_BLACKLIST.name))
+    private fun muteWords(text: String) = text.lineSequence().map(String::trim)
+        .filter(String::isNotEmpty).distinctBy { it.lowercase() }.toList()
+
+    private val groupNoiseState = MutableStateFlow(GroupNoisePolicy(
+        protectDirectChats = prefs.getBoolean("protectDirectChats", true),
+        enabled = prefs.getBoolean("groupNoiseEnabled", true),
+        filterShortAckAndChatter = prefs.getBoolean("filterShortAck", true),
+        filterPromoAndBargain = prefs.getBoolean("filterPromo", true),
+        filterRedPacketAndCheckin = prefs.getBoolean("filterRedPacket", true),
+        filterSystemAndJoinLeave = prefs.getBoolean("filterSystem", true),
+        exemptImportantKeywordsAndMentionAll = prefs.getBoolean("exemptKeywords", true),
+        customMuteKeywords = muteWords(prefs.getString("customGroupMuteKeywords", null).orEmpty())
+    ))
+    val groupNoise = groupNoiseState.asStateFlow()
+
+    fun saveGroupNoise(value: GroupNoisePolicy) {
+        val words = muteWords(value.customMuteKeywords.joinToString("\n"))
+        prefs.edit().putBoolean("protectDirectChats", value.protectDirectChats)
+            .putBoolean("groupNoiseEnabled", value.enabled)
+            .putBoolean("filterShortAck", value.filterShortAckAndChatter)
+            .putBoolean("filterPromo", value.filterPromoAndBargain)
+            .putBoolean("filterRedPacket", value.filterRedPacketAndCheckin)
+            .putBoolean("filterSystem", value.filterSystemAndJoinLeave)
+            .putBoolean("exemptKeywords", value.exemptImportantKeywordsAndMentionAll)
+            .putString("customGroupMuteKeywords", words.joinToString("\n")).apply()
+        groupNoiseState.value = value.copy(customMuteKeywords = words)
+    }
+
     private val retentionState = MutableStateFlow(prefs.getInt("days", 30))
     val config = configState.asStateFlow()
     val policy = policyState.asStateFlow()
@@ -185,6 +213,7 @@ class AiPreferences(context: Context) {
         WorkflowScheduler.scheduleBriefing(app, dailyBriefing.value)
         WorkflowScheduler.scheduleTodoReminders(app, todoReminder.value)
         retentionState.value = 30
+        groupNoiseState.value = GroupNoisePolicy()
         policyState.value = AiOutboundPolicy.ALL_EXCEPT_BLACKLIST
     }
 }

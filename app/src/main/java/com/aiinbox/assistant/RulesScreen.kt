@@ -5,12 +5,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aiinbox.core.contract.*
+import com.aiinbox.core.database.ChatRuleEntity
+import com.aiinbox.core.database.ConversationCandidate
 
 private val chipShape = RoundedCornerShape(8.dp)
 private val fieldShape = RoundedCornerShape(10.dp)
@@ -174,23 +177,102 @@ internal fun KeywordList(vm: UiViewModel) {
 @Composable
 internal fun RulesHub(vm: UiViewModel, open: (ManageRoute) -> Unit) {
     val policy by vm.ai.policy.collectAsStateWithLifecycle()
+    val noise by vm.ai.groupNoise.collectAsStateWithLifecycle()
     val rules by vm.chats.collectAsStateWithLifecycle()
     val recent by vm.recent.collectAsStateWithLifecycle()
     Panel {
+        Toggle("私聊免屏蔽保护", noise.protectDirectChats) {
+            vm.saveGroupNoise(noise.copy(protectDirectChats = it))
+        }
+        Caption("开启后，微信/企业微信/QQ 私聊不参与群注水屏蔽，也不受黑名单和仅白名单限制。")
+    }
+    FolderGroup {
+        val categories = GroupNoiseCategory.entries.count(noise::filters)
+        val shield = if (noise.enabled) "已开启 $categories 类" else "已关闭 · 已选 $categories 类"
+        FolderRow(ManageRoute.GroupNoiseFilter.title, "$shield · ${noise.customMuteKeywords.size} 个屏蔽词") {
+            open(ManageRoute.GroupNoiseFilter)
+        }
+        FolderDivider()
+        FolderRow(ManageRoute.RecentChats.title,
+            "${recent.count { it.chatType == "GROUP" }} 个群聊 · ${recent.count { it.isDirectIm }} 个私聊") {
+            open(ManageRoute.RecentChats)
+        }
+        FolderDivider()
+        FolderRow(ManageRoute.ChatRulesList.title, "已配置 ${rules.size} 条") { open(ManageRoute.ChatRulesList) }
+    }
+    Panel {
         Text("AI 外发授权", style = MaterialTheme.typography.titleMedium)
-        Caption("AI 接收来源、正文、聊天类型和命中词，黑名单优先。")
         FlatSegments(listOf(
             AiOutboundPolicy.ALL_EXCEPT_BLACKLIST to "黑名单外全部允许",
             AiOutboundPolicy.WHITELIST_ONLY to "仅允许白名单"
         ), policy, vm.ai::setPolicy)
-    }
-    FolderGroup {
-        FolderRow(ManageRoute.ChatRulesList.title, "已配置 ${rules.size} 条") { open(ManageRoute.ChatRulesList) }
-        FolderDivider()
-        FolderRow(ManageRoute.RecentChats.title, "${recent.size} 个会话") { open(ManageRoute.RecentChats) }
+        Caption(if (noise.protectDirectChats) "开启 AI 后，受保护的私聊即使在仅白名单模式下也会发送给 AI。"
+            else "AI 接收来源、正文、聊天类型和命中词，黑名单优先。")
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun GroupNoiseFilter(vm: UiViewModel) {
+    val noise by vm.ai.groupNoise.collectAsStateWithLifecycle()
+    var word by rememberSaveable { mutableStateOf("") }
+    Panel {
+        Toggle("开启群聊注水屏蔽", noise.enabled) { vm.saveGroupNoise(noise.copy(enabled = it)) }
+        Toggle("命中重要关键词或 @所有人 时自动豁免", noise.exemptImportantKeywordsAndMentionAll) {
+            vm.saveGroupNoise(noise.copy(exemptImportantKeywordsAndMentionAll = it))
+        }
+        Caption("仅对群聊生效，绝不影响私聊；被滤除的注水消息记为 P3 收入底部折叠条，零 AI 费用。")
+    }
+    Panel {
+        Text("常见生活注水场景", style = MaterialTheme.typography.titleMedium)
+        GroupNoiseCategory.entries.forEach { category ->
+            Column {
+                Toggle(category.label, noise.filters(category)) { checked ->
+                    vm.saveGroupNoise(when (category) {
+                        GroupNoiseCategory.SHORT_ACK_AND_CHATTER -> noise.copy(filterShortAckAndChatter = checked)
+                        GroupNoiseCategory.PROMO_AND_BARGAIN -> noise.copy(filterPromoAndBargain = checked)
+                        GroupNoiseCategory.REDPACKET_AND_CHECKIN -> noise.copy(filterRedPacketAndCheckin = checked)
+                        GroupNoiseCategory.SYSTEM_AND_JOIN_LEAVE -> noise.copy(filterSystemAndJoinLeave = checked)
+                    })
+                }
+                Caption(category.examples)
+            }
+        }
+    }
+    Panel {
+        Text("自定义群聊屏蔽词", style = MaterialTheme.typography.titleMedium)
+        Caption("点击场景批量添加。所有群聊共用，点击词条即可移除。")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GroupNoisePresets.packs.forEach { pack ->
+                AssistChip(onClick = { vm.addGroupMutePack(pack) }, label = { Text(pack.label) }, shape = chipShape)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(word, { word = it }, Modifier.weight(1f), shape = fieldShape,
+                singleLine = true, label = { Text("新屏蔽词") })
+            FilledTonalButton(onClick = {
+                vm.addGroupMuteKeyword(word)
+                word = ""
+            }, enabled = word.isNotBlank()) { Text("添加") }
+        }
+        if (noise.customMuteKeywords.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                noise.customMuteKeywords.forEach { keyword ->
+                    InputChip(selected = false, onClick = { vm.removeGroupMuteKeyword(keyword) },
+                        shape = chipShape, label = { Text("$keyword ×") })
+                }
+            }
+        }
+    }
+}
+
+private val ruleLabels = mapOf(
+    RuleAction.WHITELIST to "白名单",
+    RuleAction.KEYWORDS_ONLY to "仅看关键词",
+    RuleAction.BLACKLIST to "黑名单"
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatRulesList(vm: UiViewModel) {
     val rules by vm.chats.collectAsStateWithLifecycle()
@@ -203,7 +285,15 @@ internal fun ChatRulesList(vm: UiViewModel) {
         Choices(targets, target) { target = it }
         OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), shape = fieldShape,
             singleLine = true, label = { Text("匹配名称") })
-        RuleButtons(value.isNotBlank()) { vm.addRule(value, it, target, source) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ruleLabels.forEach { (action, label) ->
+                TextButton(enabled = value.isNotBlank(), onClick = {
+                    vm.setConversationRule(value, action, target, source)
+                    value = ""
+                }) { Text(label) }
+            }
+        }
+        Caption("仅看关键词只对群聊生效，@所有人 也会放行。")
     }
     if (rules.isEmpty()) Caption("暂无规则")
     rules.forEach { rule ->
@@ -211,7 +301,7 @@ internal fun ChatRulesList(vm: UiViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(rule.value)
-                    val action = if (rule.action == RuleAction.BLACKLIST.name) "黑名单" else "白名单"
+                    val action = ruleLabels.getValue(RuleAction.valueOf(rule.action))
                     val scope = sources.find { it.first == rule.sourceType }?.second
                     Caption("$action · $scope · " + targets.find { it.first.name == rule.target }?.second)
                 }
@@ -221,25 +311,67 @@ internal fun ChatRulesList(vm: UiViewModel) {
     }
 }
 
+internal fun List<ChatRuleEntity>.conversationRule(source: String, name: String, group: Boolean): ChatRuleEntity? =
+    firstOrNull {
+        it.enabled && it.sourceType == source && it.value.trim().equals(name.trim(), ignoreCase = true) &&
+            (it.target == RuleMatchTarget.CONVERSATION.name || (group && it.target == RuleMatchTarget.GROUP.name))
+    }
+
+private val ConversationCandidate.isDirectIm: Boolean
+    get() = chatType == "DIRECT" && sourceType in setOf("WECHAT", "WECOM", "QQ")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RecentChats(vm: UiViewModel) {
     val recent by vm.recent.collectAsStateWithLifecycle()
-    if (recent.isEmpty()) Caption("暂无最近会话")
-    recent.forEach { chat ->
+    val rules by vm.chats.collectAsStateWithLifecycle()
+    val noise by vm.ai.groupNoise.collectAsStateWithLifecycle()
+    val groups = recent.filter { it.chatType == "GROUP" }
+    val directs = recent.filter { it.isDirectIm }
+    var showGroups by rememberSaveable { mutableStateOf(true) }
+    FlatSegments(listOf(true to "群聊 (${groups.size})", false to "私聊 (${directs.size})"), showGroups) {
+        showGroups = it
+    }
+    val chats = if (showGroups) groups else directs
+    if (chats.isEmpty()) Caption(if (showGroups) "暂无最近群聊" else "暂无最近私聊")
+    chats.forEach { chat ->
+        val name = chat.conversationLabel.trim()
+        val rule = rules.conversationRule(chat.sourceType, name, showGroups)
+        val target = rule?.let { RuleMatchTarget.valueOf(it.target) } ?: RuleMatchTarget.CONVERSATION
+        val protected = !showGroups && noise.protectDirectChats
+        val status = when {
+            protected -> "私聊默认受保护"
+            rule?.action == RuleAction.BLACKLIST.name && showGroups -> "已屏蔽整群"
+            rule != null -> ruleLabels.getValue(RuleAction.valueOf(rule.action))
+            showGroups && noise.enabled -> "默认滤噪"
+            else -> "默认"
+        }
+        fun setRule(action: RuleAction?) {
+            vm.setConversationRule(name, action, target, chat.sourceType)
+        }
         Panel {
-            Caption(sourceName(chat.sourceType))
-            Text(chat.conversationLabel, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            RuleButtons(true) {
-                vm.addRule(chat.conversationLabel, it, RuleMatchTarget.CONVERSATION, chat.sourceType)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Caption(sourceName(chat.sourceType))
+                    Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Text(status, Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showGroups) {
+                    AssistChip(onClick = { setRule(RuleAction.KEYWORDS_ONLY) }, label = { Text("仅看关键词") })
+                    AssistChip(onClick = { setRule(RuleAction.BLACKLIST) }, label = { Text("屏蔽整群") })
+                    AssistChip(onClick = { setRule(RuleAction.WHITELIST) }, label = { Text("白名单") })
+                } else {
+                    AssistChip(onClick = { setRule(RuleAction.WHITELIST) }, label = { Text("加白名单") })
+                    if (!protected) AssistChip(onClick = { setRule(RuleAction.BLACKLIST) }, label = { Text("拉黑") })
+                }
+                if (rule != null) TextButton(onClick = { setRule(null) }) { Text("恢复默认") }
             }
         }
-    }
-}
-
-@Composable
-private fun RuleButtons(enabled: Boolean, add: (RuleAction) -> Unit) {
-    Row {
-        TextButton(onClick = { add(RuleAction.WHITELIST) }, enabled = enabled, contentPadding = PaddingValues(6.dp)) { Text("加白") }
-        TextButton(onClick = { add(RuleAction.BLACKLIST) }, enabled = enabled, contentPadding = PaddingValues(6.dp)) { Text("拉黑") }
     }
 }

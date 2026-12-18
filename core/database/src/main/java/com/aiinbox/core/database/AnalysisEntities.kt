@@ -77,7 +77,7 @@ data class MessageWithAnalysis(
     @Embedded val analysis: MessageAnalysisEntity?
 )
 
-data class ConversationCandidate(val sourceType: String, val conversationLabel: String)
+data class ConversationCandidate(val sourceType: String, val conversationLabel: String, val chatType: String = "UNKNOWN")
 
 data class AiUsageStats(
     val todayCalls: Long = 0,

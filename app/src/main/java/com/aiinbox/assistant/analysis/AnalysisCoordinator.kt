@@ -136,7 +136,14 @@ class AnalysisCoordinator(
         val fingerprint = item.message.dedupeFingerprint
         val base = MessageAnalysisEntity(id, fingerprint, PENDING.name, now,
             alertNotifiedAtMillis = item.analysis?.alertNotifiedAtMillis)
-        val decision = MessageFilterEngine.evaluate(message, repo.filterContext(prefs.policy.value))
+        val noise = prefs.groupNoise.value
+        val context = repo.filterContext(prefs.policy.value, if (force) noise.copy(enabled = false) else noise)
+        val decision = MessageFilterEngine.evaluate(message, context)
+        if (!decision.sendToAi && decision.filteredAsGroupNoise) {
+            persist(item, base.copy(status = LOCAL_FILTERED.name, priority = PriorityLevel.P3.name,
+                reason = decision.skipReason, isFallback = true))
+            return null
+        }
         if (!decision.sendToAi) {
             repo.upsertAnalysis(base.copy(status = SKIPPED.name, reason = decision.skipReason))
             LivePipelineState.show(LiveStage.DONE, message.sourceType.name, "已跳过")
@@ -222,7 +229,7 @@ class AnalysisCoordinator(
     private suspend fun escalate(config: AiConfig, key: String, request: AiAnalysisRequest): AiAnalysisResult? {
         val today = LocalDate.now().toString()
         if (prefs.config.value != config || repo.blockReason(config, key, today) != null ||
-            !MessageFilterEngine.evaluate(request.message, repo.filterContext(prefs.policy.value)).sendToAi) return null
+            !MessageFilterEngine.evaluate(request.message, repo.filterContext(prefs.policy.value, prefs.groupNoise.value)).sendToAi) return null
         return try {
             val result = analyzer.analyze(config.copy(model = config.escalationModel), key, request)
             repo.logCall(today, AI_ESCALATED.name, false, result.promptTokens, result.completionTokens, result.estimatedCostUsd)
@@ -241,6 +248,11 @@ class AnalysisCoordinator(
                 dayKey = LocalDate.now().toString(), status = entity.status, called = false, error = false))
         }
         repo.upsertAnalysis(entity)
+        if (entity.status == LOCAL_FILTERED.name) {
+            LivePipelineState.show(LiveStage.DONE, item.message.sourceType, "已滤噪")
+            repo.recordEvent(AI_SKIPPED, "已过滤群聊注水", detail = entity.reason)
+            return
+        }
         repo.syncTodoAndLog(item, entity)
         val verdict = entity.priority ?: if (entity.status == FAILED.name) "分析失败" else "已跳过"
         LivePipelineState.show(LiveStage.DONE, item.message.sourceType, verdict)

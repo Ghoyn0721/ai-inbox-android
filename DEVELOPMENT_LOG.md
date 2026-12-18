@@ -1,5 +1,14 @@
 # 开发日志
 
+## 2026-12-18（Phase 3.1 私聊免屏蔽保护与生活场景化群聊注水屏蔽 · 0.3.1-phase3，versionCode 9）
+
+- **私聊免屏蔽保护（默认开启）**：响应真实使用体验反馈，微信、企业微信、QQ 的私聊消息在开启保护时永不触发群聊注水屏蔽，也不受黑名单与「仅白名单」门控拦截；邮件来源（QQ 邮箱 / Gmail）继续沿用独立规则，避免误放广告邮件。
+- **生活场景化群聊注水屏蔽（仅作用于群聊）**：在 `:core:contract` 新增 `GroupNoisePolicy`、`GroupNoiseCategory`（水群短句与附和 / 砍价拼单与广告推广 / 红包打卡与接龙刷屏 / 进退群与系统杂项）、`GroupNoisePresets`（外卖与拼单 / 游戏开黑 / 校园闲置与跑腿 / 转发助力与投票 4 组一键生活词包）以及自定义群屏蔽词；默认开启「命中重要关键词或 `@所有人` 自动豁免」兜底。被拦下的群聊注水消息记为 `LOCAL_FILTERED` + `P3`（零 AI Token、不进入「待处理/异常」、不重复计入今日滤噪率、自动收入底部低优先级折叠条）。
+- **群聊「仅看关键词」分级与消息现场一键操作**：新增 `RuleAction.KEYWORDS_ONLY` 与 `InboxRepository.setConversationRule` 原子替换规则；在消息详情页针对群聊提供「该群仅看关键词 / 屏蔽整个群 / 加群屏蔽词 / 设白名单」一键操作，私聊页展示受保护提示防误拉黑；在「管理 → 屏蔽与黑白名单」新增 `群聊注水屏蔽`（总计 23 个管理路由）并升级 `按群聊快速分级` 为 `群聊 | 私聊` 分段切换。
+- **主机验证**：Room 保持 `version = 3`（`3.json` 零变更），离线全量复编 `BUILD SUCCESSFUL in 2m 51s`（退出码 `0`，**0 Kotlin 编译警告**），单元测试 **77/77 通过**（`MessageFilterEngineTest` 扩展至 13 项），静态隐私安全扫描 0 命中；Debug APK `10,680,654` 字节（约 10.19 MB），SHA-256 `7b573d84e76e8a9cf3599029192e43d79fbf307f2cd9e228332bf5386540823b`。真机群聊滤噪效果与私聊保护手感留待真机实测。
+
+---
+
 ## 2026-12-18（Phase 3 完整工作流 · 0.3.0-phase3，versionCode 8）
 
 - **Room v2 → v3 数据层升级**：新增 `todos`、`daily_briefings`、`user_corrections` 三张表与 `WorkflowDao`，编写显式 `MIGRATION_2_3`（无破坏性迁移），KSP 导出 `3.json`（`identityHash = 2850b7687e4cda5ac3be63a45555b602`）经逐列、逐索引、外键核对一致。

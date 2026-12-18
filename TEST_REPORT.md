@@ -1,8 +1,46 @@
 # 测试报告
 
-> **当前状态（2026-12-18，0.3.0-phase3 · versionCode 8）** 主机全量 Gradle 构建通过（已拉取并验证真实 `androidx.work:work-runtime-ktx:2.10.0`），KSP 导出 Room v3 `3.json` 并与 `MIGRATION_2_3` 核对一致，**70/70 项 JVM 单元测试通过**，零 Kotlin 编译警告，静态隐私/安全扫描 0 命中。真机覆盖升级（v2 → v3）、WorkManager 定时简报/截止提醒、勿扰拦截与 4 Tab 交互留待真机实测。
+> **当前状态（2026-12-18，0.3.1-phase3 · versionCode 9）** 主机离线全量 Gradle 构建通过，Room 保持 v3（`3.json` 零变更），**77/77 项 JVM 单元测试通过**，零 Kotlin 编译警告，权限无新增，静态隐私/安全扫描 0 命中。真机群聊注水过滤效果、私聊保护与场景快捷操作留待真机实测。
 
-## Phase 3 主机构建与测试（0.3.0-phase3，versionCode 8）
+## Phase 3.1 主机构建与测试（0.3.1-phase3，versionCode 9）
+
+执行命令：
+
+```text
+gradle.bat --no-daemon --offline --init-script <temp-aliyun-init.gradle> :core:contract:test :core:ai:test :core:database:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --stacktrace
+```
+
+构建结果：`BUILD SUCCESSFUL in 2m 51s`（`74 actionable tasks: 31 executed, 43 up-to-date`），退出码 `0`，**Kotlin 编译警告为 0**。
+
+| 测试类或任务 | 结果 |
+|---|---|
+| `com.aiinbox.core.contract.ParserTest` | 18/18 通过 |
+| `com.aiinbox.core.contract.MessageFilterEngineTest` | 13/13 通过 |
+| `com.aiinbox.core.contract.Phase3PoliciesTest` | 7/7 通过 |
+| `com.aiinbox.core.contract.MessageDeduplicatorTest` | 4/4 通过 |
+| `com.aiinbox.core.contract.StatusKeywordPresetsTest` | 3/3 通过 |
+| `com.aiinbox.core.ai.OpenAiCompatibleAnalyzerTest` | 15/15 通过 |
+| `com.aiinbox.assistant.AlertPolicyTest` | 5/5 通过 |
+| `com.aiinbox.assistant.FolderNavTest` | 5/5 通过 |
+| `com.aiinbox.assistant.DiagnosticExporterTest` | 4/4 通过 |
+| `com.aiinbox.assistant.UiThemePresetTest` | 3/3 通过 |
+| `:core:database:testDebugUnitTest` | NO-SOURCE |
+
+共 **77/77 通过**，失败 0，错误 0，跳过 0。
+
+| 0.3.1 产物与审计 | 结果 |
+|---|---|
+| 路径 | `app/build/outputs/apk/debug/app-debug.apk` |
+| 大小 | 10,680,654 字节（约 10.19 MB） |
+| SHA-256 | `7b573d84e76e8a9cf3599029192e43d79fbf307f2cd9e228332bf5386540823b` |
+| Room Schema | 保持 `v3`（`3.json` 未变更，零迁移风险） |
+| `aapt2 dump badging` | `com.aiinbox.assistant` · `versionCode=9` · `versionName=0.3.1-phase3` · `targetSdk=35` |
+| `aapt2 dump permissions` | 与 `0.3.0-phase3` 完全一致（零新增权限） |
+| 静态隐私与安全扫描 | 0 命中 |
+
+---
+
+## Phase 3 主机构建与测试（0.3.0-phase3，versionCode 8，历史基线）
 
 执行命令：
 

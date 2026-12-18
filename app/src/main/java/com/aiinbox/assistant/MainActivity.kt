@@ -248,6 +248,7 @@ private fun ManageHost(vm: UiViewModel, route: ManageRoute, onBack: () -> Unit, 
                         ManageRoute.Sources -> Sources(vm)
                         ManageRoute.RulesHub -> RulesHub(vm, open)
                         ManageRoute.ChatRulesList -> ChatRulesList(vm)
+                        ManageRoute.GroupNoiseFilter -> GroupNoiseFilter(vm)
                         ManageRoute.RecentChats -> RecentChats(vm)
                         ManageRoute.AlertsHub -> AlertsHub(vm, open)
                         is ManageRoute.AlertChannelDetail -> AlertChannelDetail(vm, page.priority)

@@ -67,11 +67,24 @@ class InboxRepository(
         ensureDefaultKeywordsSeeded()
     }
 
-    suspend fun filterContext(policy: AiOutboundPolicy) = db.withTransaction {
+    suspend fun setConversationRule(value: String, action: RuleAction?, target: RuleMatchTarget, sourceType: String?) =
+        db.withTransaction {
+            val name = value.trim()
+            if (name.isEmpty()) return@withTransaction
+            val key = name.lowercase()
+            chatRules().filter {
+                it.target == target.name && it.sourceType == sourceType && it.value.trim().lowercase() == key
+            }.forEach { deleteChatRule(it.id) }
+            if (action != null) {
+                upsertChatRule(ChatRuleEntity(value = name, action = action.name, target = target.name, sourceType = sourceType))
+            }
+        }
+
+    suspend fun filterContext(policy: AiOutboundPolicy, groupNoise: GroupNoisePolicy = GroupNoisePolicy()) = db.withTransaction {
         FilterContext(policy, chatRules().map {
             ChatRule(it.value, RuleAction.valueOf(it.action), RuleMatchTarget.valueOf(it.target),
                 it.sourceType?.let(SourceType::valueOf), it.enabled)
-        }, keywordRules().map { KeywordRule(it.keyword, it.enabled) })
+        }, keywordRules().map { KeywordRule(it.keyword, it.enabled) }, groupNoise)
     }
 
     fun observeMessages(sourceType: String?, onlyIncomplete: Boolean, query: String?) =

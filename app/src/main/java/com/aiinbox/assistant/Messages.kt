@@ -395,6 +395,7 @@ private fun AnalysisBadge(item: MessageWithAnalysis) {
         "CACHE_HIT" -> "缓存"
         "ANALYZED" -> "AI"
         "LOCAL_FALLBACK" -> "本地"
+        "LOCAL_FILTERED" -> "已滤噪".takeIf { a.priority == "P3" }
         else -> null
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -438,6 +439,7 @@ private fun MessageRow(item: MessageWithAnalysis, onClick: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 val tag = when {
                     important -> style.label
+                    a?.status == "LOCAL_FILTERED" && level == "P3" -> "P3 · 已滤噪"
                     level == "P2" || level == "P3" -> level
                     a?.status == "FAILED" -> "失败"
                     a?.status == "SKIPPED" -> "跳过"
@@ -481,13 +483,21 @@ private fun MessageRow(item: MessageWithAnalysis, onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun Details(vm: UiViewModel, item: MessageWithAnalysis, close: () -> Unit) {
     val m = item.message
     val a = item.analysis
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val groupNoise by vm.ai.groupNoise.collectAsStateWithLifecycle()
+    val isGroup = m.chatType == "GROUP"
+    val isDirectIm = m.chatType == "DIRECT" && m.sourceType in setOf("WECHAT", "WECOM", "QQ")
+    val protected = isDirectIm && groupNoise.protectDirectChats
+    val rules by vm.chats.collectAsStateWithLifecycle()
     val target = when {
+        isGroup && !m.groupName.isNullOrBlank() &&
+            rules.conversationRule(m.sourceType, m.groupName.orEmpty(), true)?.target == RuleMatchTarget.GROUP.name ->
+            RuleMatchTarget.GROUP
         !m.conversationLabel.isNullOrBlank() -> RuleMatchTarget.CONVERSATION
         !m.groupName.isNullOrBlank() -> RuleMatchTarget.GROUP
         else -> RuleMatchTarget.SENDER
@@ -496,7 +506,11 @@ private fun Details(vm: UiViewModel, item: MessageWithAnalysis, close: () -> Uni
         RuleMatchTarget.CONVERSATION -> m.conversationLabel
         RuleMatchTarget.GROUP -> m.groupName
         else -> m.sender
-    }.orEmpty()
+    }.orEmpty().trim()
+    fun setRule(action: RuleAction) {
+        vm.setConversationRule(value, action, target, m.sourceType)
+    }
+    var addingWord by remember(m.id) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val fields = listOf(
@@ -555,12 +569,26 @@ private fun Details(vm: UiViewModel, item: MessageWithAnalysis, close: () -> Uni
                         FilledTonalButton(onClick = { vm.createTodoFromMessage(m.id); close() }, enabled = !busy,
                             modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text("转为待办") }
                     }
-                    if (value.isNotBlank()) {
+                    if (protected) Caption("私聊已受保护（默认不屏蔽，优先直通分析）")
+                    if (isGroup) {
+                        val hasGroupName = target != RuleMatchTarget.SENDER && value.isNotBlank()
+                        FlatSectionLabel(if (hasGroupName) "群聊快捷管理 · $value" else "群聊快捷管理")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (hasGroupName) {
+                                AssistChip(onClick = { setRule(RuleAction.KEYWORDS_ONLY) }, enabled = !busy,
+                                    label = { Text("该群仅看关键词") })
+                                AssistChip(onClick = { setRule(RuleAction.BLACKLIST) }, enabled = !busy,
+                                    label = { Text("屏蔽整个群") })
+                            }
+                            AssistChip(onClick = { addingWord = true }, enabled = !busy, label = { Text("加群屏蔽词") })
+                            if (hasGroupName) AssistChip(onClick = { setRule(RuleAction.WHITELIST) }, enabled = !busy,
+                                label = { Text("设白名单") })
+                        }
+                    } else if (value.isNotBlank()) {
                         Caption("规则对象 · $value")
                         Row {
-                            TextButton(onClick = { vm.addRule(value, RuleAction.WHITELIST, target, m.sourceType) },
-                                enabled = !busy) { Text("加白名单") }
-                            TextButton(onClick = { vm.addRule(value, RuleAction.BLACKLIST, target, m.sourceType) },
+                            TextButton(onClick = { setRule(RuleAction.WHITELIST) }, enabled = !busy) { Text("加白名单") }
+                            if (!protected) TextButton(onClick = { setRule(RuleAction.BLACKLIST) },
                                 enabled = !busy) { Text("拉黑") }
                         }
                     }
@@ -587,6 +615,21 @@ private fun Details(vm: UiViewModel, item: MessageWithAnalysis, close: () -> Uni
                 Text(m.diagnosticMetaJson, style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+    if (addingWord) {
+        var word by remember(m.id) { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { addingWord = false }, title = { Text("加群屏蔽词") },
+            text = {
+                OutlinedTextField(word, { word = it }, singleLine = true, label = { Text("例如：拼单、开黑") },
+                    supportingText = { Text("适用于所有群聊，不影响私聊。") })
+            },
+            confirmButton = {
+                TextButton(enabled = word.isNotBlank(), onClick = {
+                    vm.addGroupMuteKeyword(word)
+                    addingWord = false
+                }) { Text("添加") }
+            },
+            dismissButton = { TextButton(onClick = { addingWord = false }) { Text("取消") } })
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("删除消息和对应分析？") },
