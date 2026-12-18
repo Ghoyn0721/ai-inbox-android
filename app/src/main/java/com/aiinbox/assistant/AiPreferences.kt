@@ -43,6 +43,21 @@ class AiPreferences(context: Context) {
     val policy = policyState.asStateFlow()
     val retentionDays = retentionState.asStateFlow()
 
+    private val themeState = MutableStateFlow(UiThemePreset.fromName(prefs.getString("uiThemePreset", null)))
+    private val darkState = MutableStateFlow(UiDarkMode.fromName(prefs.getString("uiDarkMode", null)))
+    val themePreset = themeState.asStateFlow()
+    val darkMode = darkState.asStateFlow()
+
+    fun setThemePreset(value: UiThemePreset) {
+        prefs.edit().putString("uiThemePreset", value.name).apply()
+        themeState.value = value
+    }
+
+    fun setDarkMode(value: UiDarkMode) {
+        prefs.edit().putString("uiDarkMode", value.name).apply()
+        darkState.value = value
+    }
+
     private val soundState = MutableStateFlow(AlertSoundSettings(
         prefs.getString("p0RingtoneUri", null),
         prefs.getString("p0RingtoneTitle", null) ?: "系统默认提示音",
@@ -106,6 +121,8 @@ class AiPreferences(context: Context) {
 
     fun reset() {
         prefs.edit().clear().apply()
+        themeState.value = UiThemePreset.SLATE
+        darkState.value = UiDarkMode.SYSTEM
         profileState.value = ""
         useProfileState.value = true
         soundState.value = AlertSoundSettings()

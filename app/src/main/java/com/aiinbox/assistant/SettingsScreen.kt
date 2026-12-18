@@ -9,9 +9,10 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.IntentCompat
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,13 +21,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aiinbox.assistant.notification.PriorityAlertNotifier
 import com.aiinbox.core.contract.*
 
+private val compactPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsScreen(vm: UiViewModel) {
+    val preset by vm.ai.themePreset.collectAsStateWithLifecycle()
+    val mode by vm.ai.darkMode.collectAsStateWithLifecycle()
     val saved by vm.ai.config.collectAsStateWithLifecycle()
     val policy by vm.ai.policy.collectAsStateWithLifecycle()
     val days by vm.ai.retentionDays.collectAsStateWithLifecycle()
@@ -34,6 +42,8 @@ internal fun SettingsScreen(vm: UiViewModel) {
     val connection by vm.connection.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var modelExpanded by remember(keyStatus) { mutableStateOf(keyStatus == "未保存") }
+    var budgetExpanded by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var secret by remember { mutableStateOf("") }
     var showSecret by remember { mutableStateOf(false) }
@@ -72,100 +82,136 @@ internal fun SettingsScreen(vm: UiViewModel) {
     }
 
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Panel {
-            Text("AI 分析 · " + if (saved.enabled) "运行中" else "已关闭", style = MaterialTheme.typography.titleMedium)
-            Caption(if (policy == AiOutboundPolicy.ALL_EXCEPT_BLACKLIST)
-                "当前允许发送黑名单以外的可用正文。可在「规则」限制为仅白名单。" else "当前仅允许发送白名单消息。")
-            Caption("更改 AI 开关与参数后，请点击下方「保存 AI 设置」。")
+            Text("外观与主题", style = MaterialTheme.typography.titleMedium)
+            FlatAppearancePicker(preset, mode, vm.ai::setThemePreset, vm.ai::setDarkMode)
+        }
+        Panel {
+            Text("AI 分析 · ${if (saved.enabled) "运行中" else "已关闭"}", style = MaterialTheme.typography.titleMedium)
+            Caption(if (policy == AiOutboundPolicy.ALL_EXCEPT_BLACKLIST) "黑名单外全部允许" else "仅允许白名单")
             Toggle("启用 AI 分析", draft.enabled) { draft = draft.copy(enabled = it) }
-            Toggle("关闭、超限或出错时使用本地规则", draft.fallbackToLocalOnLimitOrError) {
+            Toggle("异常或超限时回退本地规则", draft.fallbackToLocalOnLimitOrError) {
                 draft = draft.copy(fallbackToLocalOnLimitOrError = it)
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ExpandHeader("模型与 API Key", modelExpanded, summary = "${saved.model.ifBlank { "未设模型" }} · $keyStatus") {
+                modelExpanded = !modelExpanded
+                showSecret = false
+            }
+            AnimatedVisibility(modelExpanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Choices(AiProviderPreset.entries.map { it.id to it.label }, draft.presetId) { id ->
+                        val provider = AiProviderPreset.entries.first { it.id == id }
+                        draft = draft.copy(presetId = id, baseUrl = provider.baseUrl, model = provider.model)
+                        secret = ""
+                    }
+                    OutlinedTextField(draft.baseUrl, { draft = draft.copy(baseUrl = it) }, Modifier.fillMaxWidth(),
+                        singleLine = true, shape = RoundedCornerShape(10.dp), label = { Text("Base URL") },
+                        trailingIcon = {
+                            TextButton(onClick = {
+                                val pasted = readClipboard()
+                                if (pasted.isEmpty()) vm.notice("剪贴板为空")
+                                else {
+                                    draft = draft.copy(baseUrl = pasted)
+                                    vm.notice("已粘贴 Base URL")
+                                }
+                            }) { Text("粘贴") }
+                        })
+                    OutlinedTextField(draft.model, { draft = draft.copy(model = it) }, Modifier.fillMaxWidth(),
+                        singleLine = true, shape = RoundedCornerShape(10.dp), label = { Text("Model") })
+                    Caption("密钥状态：$keyStatus · AES-256-GCM 加密存储")
+                    OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(),
+                        singleLine = true, shape = RoundedCornerShape(10.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+                        visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                        label = { Text("新 API Key（留空保留）") })
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(enabled = !busy, contentPadding = compactPadding, onClick = {
+                            val raw = readClipboard()
+                            val pasted = raw.removePrefix("Bearer ").removePrefix("bearer ").trim()
+                            if (pasted.isEmpty()) {
+                                vm.notice("剪贴板为空，请先复制 API Key")
+                            } else {
+                                secret = pasted
+                                vm.notice("已从剪贴板粘贴（${pasted.length} 字符），请点击下方保存")
+                            }
+                        }) { Text("从剪贴板粘贴") }
+                        TextButton(contentPadding = compactPadding, onClick = { showSecret = !showSecret }) {
+                            Text(if (showSecret) "隐藏密钥" else "显示密钥")
+                        }
+                        TextButton(enabled = !busy, contentPadding = compactPadding, onClick = {
+                            secret = ""
+                            showSecret = false
+                            vm.clearKey()
+                        }) {
+                            Text("清除密钥", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    Caption("更改地址时需重新填写密钥。清除密钥会停用 AI。")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = ::save, enabled = !busy, modifier = Modifier.weight(1f)) { Text("保存 AI 设置") }
+                OutlinedButton(onClick = vm::probe, enabled = !busy, modifier = Modifier.weight(1f)) { Text("测试连接") }
+            }
+            Caption("测试使用已保存的配置，不占分析额度，可能计费。")
+            connection?.let {
+                Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Text("连接测试 · $it", Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
         Panel {
-            Text("重要消息弹窗与音效", style = MaterialTheme.typography.titleMedium)
-            Caption("开关即时保存。仅 AI 分析或缓存命中时自动提醒，测试无需启用 AI。")
+            Text("重要提醒与铃声", style = MaterialTheme.typography.titleMedium)
+            Caption("开关即时生效")
             Toggle("P0 紧急弹窗与提示音", saved.notifyOnP0, enabled = !busy) { vm.ai.save(saved.copy(notifyOnP0 = it)) }
             Toggle("P1 重要消息弹窗与提示音", saved.notifyOnP1, enabled = !busy) { vm.ai.save(saved.copy(notifyOnP1 = it)) }
-            Toggle("提醒震动反馈", saved.alertVibrate, enabled = !busy, change = vm::updateAlertVibrate)
+            Toggle("提醒震动", saved.alertVibrate, enabled = !busy, change = vm::updateAlertVibrate)
             NotificationPermission(vm)
-            Caption("更换铃声会重建对应渠道，切换震动会重建两个渠道。请重新检查系统横幅设置。")
             val sounds by vm.ai.alertSounds.collectAsStateWithLifecycle()
             for (level in listOf(PriorityLevel.P0, PriorityLevel.P1)) {
-                HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 RingtoneControls(vm, level, sounds, busy)
             }
-            Caption("若 ColorOS、MIUI 等系统未弹出横幅，请在系统渠道设置中开启横幅通知。")
+            Caption("换铃声或震动会重建通知渠道，若无横幅请在系统渠道设置开启。")
         }
         Panel {
-            Text("模型服务", style = MaterialTheme.typography.titleMedium)
-            Choices(AiProviderPreset.entries.map { it.id to it.label }, draft.presetId) { id ->
-                val preset = AiProviderPreset.entries.first { it.id == id }
-                draft = draft.copy(presetId = id, baseUrl = preset.baseUrl, model = preset.model)
-                secret = ""
+            ExpandHeader("每日用量与预算", budgetExpanded,
+                summary = "上限 ${saved.dailyCallLimit} 次 · \$${saved.dailyBudgetUsd} · 超时 ${saved.timeoutSeconds}s") {
+                budgetExpanded = !budgetExpanded
             }
-            OutlinedTextField(draft.baseUrl, { draft = draft.copy(baseUrl = it) }, Modifier.fillMaxWidth(),
-                singleLine = true, label = { Text("Base URL") },
-                trailingIcon = {
-                    TextButton(onClick = {
-                        val pasted = readClipboard()
-                        if (pasted.isEmpty()) vm.notice("剪贴板为空")
-                        else {
-                            draft = draft.copy(baseUrl = pasted)
-                            vm.notice("已粘贴 Base URL")
-                        }
-                    }) { Text("粘贴") }
-                })
-            OutlinedTextField(draft.model, { draft = draft.copy(model = it) }, Modifier.fillMaxWidth(),
-                singleLine = true, label = { Text("Model") })
-            Caption("API Key · $keyStatus  |  Android Keystore · AES-256-GCM")
-            OutlinedTextField(secret, { secret = it }, Modifier.fillMaxWidth(), singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
-                visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                label = { Text("新 API Key（留空保留）") })
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(enabled = !busy, onClick = {
-                    val raw = readClipboard()
-                    val pasted = raw.removePrefix("Bearer ").removePrefix("bearer ").trim()
-                    if (pasted.isEmpty()) {
-                        vm.notice("剪贴板为空，请先复制 API Key")
-                    } else {
-                        secret = pasted
-                        vm.notice("已从剪贴板粘贴（${pasted.length} 字符），请点击下方保存")
+            AnimatedVisibility(budgetExpanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Caption("达到次数或估算费用上限后自动停止请求")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NumericField("调用次数", calls, Modifier.weight(1f)) { calls = it }
+                        NumericField("预算(USD)", budget, Modifier.weight(1f)) { budget = it }
                     }
-                }) { Text("从剪贴板粘贴") }
-                TextButton(onClick = { showSecret = !showSecret }) {
-                    Text(if (showSecret) "隐藏密钥" else "显示密钥")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NumericField("输入单价", input, Modifier.weight(1f)) { input = it }
+                        NumericField("输出单价", output, Modifier.weight(1f)) { output = it }
+                    }
+                    Caption("单价单位为 USD / 百万 tokens，超时范围为 1–120 秒。")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NumericField("超时(秒)", timeout, Modifier.weight(1f)) { timeout = it }
+                        Spacer(Modifier.weight(1f))
+                    }
+                    Button(onClick = ::save, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("保存用量与单价") }
                 }
-                TextButton(enabled = !busy, onClick = { secret = ""; showSecret = false; vm.clearKey() }) {
-                    Text("清除密钥并停用 AI")
-                }
-            }
-            Caption("仅使用可信服务。更改地址时需重新输入密钥。")
-        }
-        Panel {
-            Text("每日用量限制", style = MaterialTheme.typography.titleMedium)
-            Caption("单价为估算参数，请按服务商实际价格修改。达到次数或已估算费用上限后停止分析请求。")
-            NumericField("调用次数", calls) { calls = it }
-            NumericField("预算（USD）", budget) { budget = it }
-            NumericField("输入单价（USD / 百万 tokens）", input) { input = it }
-            NumericField("输出单价（USD / 百万 tokens）", output) { output = it }
-            NumericField("超时（1–120 秒）", timeout) { timeout = it }
-            Button(onClick = { save() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("保存 AI 设置与密钥") }
-            Caption("测试使用已保存的模型与密钥，独立于自动分析开关和额度，可能计费。")
-            OutlinedButton(onClick = vm::probe, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("测试连接") }
-            connection?.let {
-                Card(Modifier.fillMaxWidth()) { Text("连接测试 · $it", Modifier.padding(12.dp)) }
             }
         }
         Panel {
-            Text("本地消息保留时间", style = MaterialTheme.typography.titleMedium)
+            Text("本地消息保留", style = MaterialTheme.typography.titleMedium)
             Caption("选择后立即清理过期消息及分析，无法恢复。")
-            Choices(listOf(7 to "7天", 30 to "30天", 90 to "90天", 0 to "永久"), days) { vm.cleanup(it) }
-            TextButton(onClick = { vm.cleanup() }, enabled = !busy) { Text("立即清理") }
-            TextButton(onClick = { confirm = true }, enabled = !busy) {
-                Text("清空所有数据", color = MaterialTheme.colorScheme.error)
+            FlatSegments(listOf(7 to "7天", 30 to "30天", 90 to "90天", 0 to "永久"), days) { vm.cleanup(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { vm.cleanup() }, enabled = !busy) { Text("立即清理") }
+                TextButton(onClick = { confirm = true }, enabled = !busy) {
+                    Text("清空所有数据", color = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }
@@ -188,16 +234,18 @@ private fun NotificationPermission(vm: UiViewModel) {
         vm.refresh()
         if (!granted) vm.notice("通知权限未开启，可在系统应用信息中允许通知")
     }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            Text("未允许发送通知，重要消息和测试弹窗将无法显示。")
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("未授权发送通知，重要提醒和测试弹窗无法显示。", style = MaterialTheme.typography.bodySmall)
             Button(onClick = { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
-                Text("开启允许通知权限")
+                Text("授权发送通知")
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RingtoneControls(vm: UiViewModel, level: PriorityLevel, sounds: AlertSoundSettings, busy: Boolean) {
     val p0 = level == PriorityLevel.P0
@@ -211,9 +259,10 @@ private fun RingtoneControls(vm: UiViewModel, level: PriorityLevel, sounds: Aler
             vm.updateRingtone(level, uri)
         }
     }
-    Text("$label · " + if (p0) sounds.p0Title else sounds.p1Title, style = MaterialTheme.typography.titleSmall)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(enabled = !busy, onClick = {
+    Text("$label · " + if (p0) sounds.p0Title else sounds.p1Title, style = MaterialTheme.typography.titleSmall,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilledTonalButton(enabled = !busy, contentPadding = compactPadding, onClick = {
             val existing = when (val value = sounds.uri(level)) {
                 null -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                 "" -> null
@@ -227,17 +276,15 @@ private fun RingtoneControls(vm: UiViewModel, level: PriorityLevel, sounds: Aler
                 .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, existing)
             runCatching { picker.launch(intent) }
                 .onFailure { vm.notice("无法打开系统铃声选择器，请检查系统渠道设置") }
-        }) { Text("选择系统铃声") }
-        OutlinedButton(enabled = !busy, onClick = { vm.previewRingtone(level) }) { Text("试听") }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(enabled = !busy, onClick = { vm.testPopup(level) }) { Text("测试弹窗") }
-        TextButton(enabled = !busy, onClick = { vm.openChannel(channel) }) { Text("系统渠道设置") }
+        }) { Text("选铃声") }
+        OutlinedButton(enabled = !busy, contentPadding = compactPadding, onClick = { vm.previewRingtone(level) }) { Text("试听") }
+        OutlinedButton(enabled = !busy, contentPadding = compactPadding, onClick = { vm.testPopup(level) }) { Text("测试弹窗") }
+        TextButton(enabled = !busy, contentPadding = compactPadding, onClick = { vm.openChannel(channel) }) { Text("系统渠道") }
     }
 }
 
 @Composable
-private fun NumericField(label: String, value: String, update: (String) -> Unit) {
-    OutlinedTextField(value, update, Modifier.fillMaxWidth(), singleLine = true,
+private fun NumericField(label: String, value: String, modifier: Modifier, update: (String) -> Unit) {
+    OutlinedTextField(value, update, modifier, singleLine = true, shape = RoundedCornerShape(10.dp),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), label = { Text(label) })
 }
