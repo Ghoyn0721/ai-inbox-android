@@ -44,13 +44,61 @@ data class TodoReminderPolicy(
 }
 
 object DeadlineParser {
-    private val numeric = Regex("""(?:(\d{4})([-/]))?(\d{1,2})([-/])(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?""")
-    private val chinese = Regex("""(?:(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日|(今天|今日|今晚|明天|明日|后天))(?:\s*(\d{1,2})(?::(\d{2})|点(?:(\d{1,2})分)?))?""")
+    private val suffix = Regex("""(?:之前|以前|前|截止|截至)$""")
+    private val numeric = Regex("""(?:(\d{4})([-/]))?(\d{1,2})([-/])(\d{1,2})(?:\s+(.+))?""")
+    private val calendar = Regex("""(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日""")
+    private val weekday = Regex("""([这本下]?)(?:周|星期|礼拜)([一二三四五六日天])""")
+    private val relative = Regex("""今[天日早晨晚夜]|明[天日早晨晚]|后[天晚]""")
+    private const val NUM = """(?:\d{1,2}|[零〇一二两三四五六七八九十]{1,3})"""
+    private val clock = Regex("""(早上|早晨|清晨|上午|中午|下午|傍晚|晚上|晚间)?\s*($NUM)(?::(\d{2})|点(?:(半|一刻|三刻)|($NUM)分)?)""")
+    private val numerals = buildMap {
+        val digits = "零一二三四五六七八九"
+        digits.forEachIndexed { n, c -> put(c.toString(), n) }
+        put("两", 2)
+        put("〇", 0)
+        for (n in 10..59) {
+            val tens = if (n < 20) "" else digits[n / 10].toString()
+            val units = if (n % 10 == 0) "" else digits[n % 10].toString()
+            put(tens + "十" + units, n)
+        }
+    }
 
-    // A date without a clock uses the day's upper bound for scheduling only.
-    // Always display the original text. Never roll a past date into the next year.
+    private fun number(text: String) = text.toIntOrNull() ?: numerals.getValue(text)
+
+    private fun parseClock(text: String, day: String): LocalTime? {
+        if (text.isEmpty()) return LocalTime.MAX
+        val parts = clock.matchEntire(text)?.groupValues ?: return null
+        val implicit = when (day.lastOrNull()) {
+            '早', '晨' -> "早上"
+            '晚', '夜' -> "晚上"
+            else -> ""
+        }
+        if (implicit.isNotEmpty() && parts[1].isNotEmpty()) return null
+        val period = parts[1].ifEmpty { implicit }
+        var hour = number(parts[2])
+        val minute = when (parts[4]) {
+            "半" -> 30
+            "一刻" -> 15
+            "三刻" -> 45
+            else -> number((parts[3] + parts[5]).ifEmpty { "0" })
+        }
+        if (hour == 24) return LocalTime.MAX.takeIf {
+            parts[2] == "24" && minute == 0 && period in listOf("", "晚上", "晚间")
+        }
+        when (period) {
+            "早上", "早晨", "清晨", "上午" -> if (hour !in 0..11) return null
+            "中午" -> if (hour !in 11..13) return null
+            "下午", "傍晚", "晚上", "晚间" -> {
+                if (hour == 0 || (implicit == "晚上" && hour < 6)) return null
+                if (hour < 12) hour += 12
+            }
+        }
+        return LocalTime.of(hour, minute)
+    }
+
+    // A date alone uses the day's upper bound for scheduling. Never roll past dates into a new year.
     fun parseMillis(deadlineText: String?, anchorMillis: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
-        val text = deadlineText?.trim() ?: return null
+        val text = deadlineText?.trim()?.replace(suffix, "")?.trimEnd() ?: return null
         return runCatching {
             val anchor = Instant.ofEpochMilli(anchorMillis).atZone(zone).toLocalDate()
             val digits = numeric.matchEntire(text)?.groupValues
@@ -61,24 +109,30 @@ object DeadlineParser {
                     if (digits[6].isEmpty()) return null
                 } else if (digits[2] != digits[4] || digits[1] == "0000") return null
                 date = LocalDate.of(digits[1].toIntOrNull() ?: anchor.year, digits[3].toInt(), digits[5].toInt())
-                time = if (digits[6].isEmpty()) LocalTime.MAX else LocalTime.of(digits[6].toInt(), digits[7].toInt())
+                time = parseClock(digits[6], "") ?: return null
             } else {
-                val parts = chinese.matchEntire(text)?.groupValues ?: return null
-                if (parts[1] == "0000") return null
-                date = when (parts[4]) {
-                    "今天", "今日", "今晚" -> anchor
-                    "明天", "明日" -> anchor.plusDays(1)
-                    "后天" -> anchor.plusDays(2)
-                    else -> LocalDate.of(parts[1].toIntOrNull() ?: anchor.year, parts[2].toInt(), parts[3].toInt())
-                }
-                time = if (parts[5].isEmpty()) LocalTime.MAX else {
-                    var hour = parts[5].toInt()
-                    if (parts[4] == "今晚" && hour < 18) {
-                        if (hour !in 6..11) return null
-                        hour += 12
+                val explicit = calendar.matchAt(text, 0)
+                val week = weekday.matchAt(text, 0)
+                val day = relative.matchAt(text, 0)
+                val prefix = explicit ?: week ?: day ?: return null
+                date = when {
+                    explicit != null -> {
+                        val parts = explicit.groupValues
+                        if (parts[1] == "0000") return null
+                        LocalDate.of(parts[1].toIntOrNull() ?: anchor.year, parts[2].toInt(), parts[3].toInt())
                     }
-                    LocalTime.of(hour, (parts[6] + parts[7]).toIntOrNull() ?: 0)
+                    week != null -> {
+                        val target = "一二三四五六日天".indexOf(week.groupValues[2]).coerceAtMost(6) + 1
+                        val delta = (target - anchor.dayOfWeek.value).toLong()
+                        when (week.groupValues[1]) {
+                            "下" -> anchor.plusDays(delta + 7)
+                            "" -> anchor.plusDays((delta + 7) % 7)
+                            else -> anchor.plusDays(delta)
+                        }
+                    }
+                    else -> anchor.plusDays("今明后".indexOf(text.first()).toLong())
                 }
+                time = parseClock(text.drop(prefix.value.length).trim(), day?.value.orEmpty()) ?: return null
             }
             val local = date.atTime(time)
             val offset = zone.rules.getValidOffsets(local).singleOrNull() ?: return null

@@ -9,6 +9,13 @@ private const val CORRECTIONS = "SELECT * FROM user_corrections ORDER BY created
 
 @Dao
 interface WorkflowDao {
+    @Query("""SELECT t.* FROM todos t INNER JOIN captured_messages m ON t.sourceMessageId = m.id
+        WHERE t.status IN ('OPEN','SNOOZED') AND m.sourceType = :sourceType
+        AND m.conversationLabel = :conversationLabel AND t.createdAtMillis >= :sinceMillis
+        ORDER BY t.updatedAtMillis DESC LIMIT 5""")
+    suspend fun findRecentActiveTodosByConversation(sourceType: String, conversationLabel: String,
+        sinceMillis: Long): List<TodoEntity>
+
     @Query("SELECT * FROM todos WHERE status = :status ORDER BY updatedAtMillis DESC, id DESC")
     fun observeTodosByStatus(status: String): Flow<List<TodoEntity>>
 
@@ -31,7 +38,7 @@ interface WorkflowDao {
         remindCount=0, updatedAtMillis=:now WHERE id=:id""")
     suspend fun reopen(id: Long, now: Long)
 
-    @Query("UPDATE todos SET status='SNOOZED', snoozedUntilMillis=:untilMillis, updatedAtMillis=:now WHERE id=:id")
+    @Query("UPDATE todos SET status='SNOOZED', snoozedUntilMillis=:untilMillis, updatedAtMillis=:now WHERE id=:id AND status!='DONE'")
     suspend fun snooze(id: Long, untilMillis: Long, now: Long)
 
     @Query("""UPDATE todos SET status='OPEN', snoozedUntilMillis=NULL, updatedAtMillis=:now

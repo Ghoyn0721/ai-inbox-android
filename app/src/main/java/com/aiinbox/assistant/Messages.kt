@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aiinbox.core.database.MessageWithAnalysis
+import com.aiinbox.core.contract.MessageFilterEngine
 import com.aiinbox.core.contract.PriorityLevel
 import com.aiinbox.core.contract.RuleAction
 import com.aiinbox.core.contract.RuleMatchTarget
@@ -491,7 +492,7 @@ private fun Details(vm: UiViewModel, item: MessageWithAnalysis, close: () -> Uni
     val busy by vm.busy.collectAsStateWithLifecycle()
     val groupNoise by vm.ai.groupNoise.collectAsStateWithLifecycle()
     val isGroup = m.chatType == "GROUP"
-    val isDirectIm = m.chatType == "DIRECT" && m.sourceType in setOf("WECHAT", "WECOM", "QQ")
+    val isDirectIm = m.chatType == "DIRECT" && MessageFilterEngine.DIRECT_IM_SOURCES.any { it.name == m.sourceType }
     val protected = isDirectIm && groupNoise.protectDirectChats
     val rules by vm.chats.collectAsStateWithLifecycle()
     val target = when {

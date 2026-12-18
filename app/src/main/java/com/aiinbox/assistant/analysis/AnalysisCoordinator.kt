@@ -20,11 +20,14 @@ class AnalysisCoordinator(
     private val analyzer: AiAnalyzer,
     private val notifier: PriorityAlertNotifier,
     private val scope: CoroutineScope,
-    private val gate: Mutex
+    private val gate: Mutex,
+    private val onScheduleRecovery: () -> Unit = {}
 ) {
     // Serialize quota checks, requests and alert decisions, never hold a Room transaction over HTTP.
     private val pending = linkedSetOf<Long>()
     private var timer: Job? = null
+    private val transientErrors = setOf(AiError.NETWORK_ERROR, AiError.TIMEOUT, AiError.SERVER_ERROR,
+        AiError.RATE_LIMITED).mapTo(mutableSetOf()) { it.name }
     private val day = 86_400_000L
 
     private suspend fun seed() {
@@ -128,9 +131,56 @@ class AnalysisCoordinator(
 
     private data class Work(val item: MessageWithAnalysis, val decision: FilterDecision, val base: MessageAnalysisEntity)
 
-    private suspend fun prepare(id: Long, force: Boolean): Work? {
+    suspend fun recoverPendingMessages(maxItems: Int = 20): Int = recoverPendingMessages(maxItems) {}
+
+    internal suspend fun recoverPendingMessages(maxItems: Int = 20, retryLater: () -> Unit): Int = gate.withLock {
+        suspend fun available(): Boolean {
+            val config = prefs.config.value
+            if (!config.enabled) return false
+            return repo.blockReason(config, vault.getApiKey(config.baseUrl), LocalDate.now().toString()) == null
+        }
+        if (maxItems <= 0 || !available()) return@withLock 0
+        seed()
+        val ids = repo.findRecoverableMessageIds(System.currentTimeMillis() - 2 * day, maxItems)
+        val normal = mutableListOf<Work>()
+        var recovered = 0
+        suspend fun dispatch(items: List<Work>): Boolean {
+            if (!available()) return false
+            if (process(items, batch = items.size > 1)) {
+                retryLater()
+                return false
+            }
+            recovered += items.size
+            return true
+        }
+        var continuing = true
+        for (id in ids) {
+            if (id in pending) continue
+            val work = prepare(id, force = false, allowRetryRecoverable = true) ?: continue
+            if (work.decision.isUrgentFastTrack || !prefs.config.value.batchAnalysisEnabled) {
+                continuing = dispatch(listOf(work))
+            } else {
+                normal.add(work)
+                if (normal.size == 5) {
+                    continuing = dispatch(normal)
+                    normal.clear()
+                }
+            }
+            if (!continuing) break
+        }
+        if (continuing && normal.isNotEmpty()) dispatch(normal)
+        if (recovered > 0) repo.recordEvent(AI_RECOVERY_RETRY, "已重试消息分析", detail = "数量 $recovered")
+        recovered
+    }
+
+    private suspend fun prepare(id: Long, force: Boolean, allowRetryRecoverable: Boolean = false): Work? {
         val item = repo.findMessageWithAnalysis(id) ?: return null
-        if (!force && item.analysis != null) return null
+        val previous = item.analysis
+        if (!force && previous != null) {
+            val recoverable = previous.status == PENDING.name || previous.status == FAILED.name ||
+                (previous.status == LOCAL_FALLBACK.name && previous.errorMessage in transientErrors)
+            if (!allowRetryRecoverable || !recoverable) return null
+        }
         val message = item.message.normalized()
         val now = System.currentTimeMillis()
         val fingerprint = item.message.dedupeFingerprint
@@ -163,13 +213,27 @@ class AnalysisCoordinator(
         return Work(item, decision, base)
     }
 
-    private suspend fun process(work: List<Work>, batch: Boolean) {
+    private suspend fun recentContext(message: CapturedMessageEntity, rules: FilterContext): List<ConversationContextItem> {
+        val label = message.conversationLabel?.takeIf { it.isNotBlank() } ?: return emptyList()
+        return repo.findRecentConversationMessages(message.sourceType, label, message.id,
+            message.receivedAtMillis - 300_000L).asReversed().mapNotNull { prior ->
+            if (prior.chatType != message.chatType || prior.packageName != message.packageName ||
+                !MessageFilterEngine.evaluate(prior.normalized(), rules).sendToAi) return@mapNotNull null
+            ConversationContextItem(prior.body?.take(120) ?: return@mapNotNull null,
+                !prior.sender.isNullOrBlank() && prior.sender == message.sender)
+        }
+    }
+
+    // True when a transient outage interrupted this dispatch.
+    private suspend fun process(work: List<Work>, batch: Boolean): Boolean {
         val config = prefs.config.value
         val hints = repo.recentCorrectionHints(8)
         val profile = prefs.userStatusProfile.value.takeIf { prefs.useProfileInAi.value && it.isNotBlank() }
+        val rules = if (config.enabled) repo.filterContext(prefs.policy.value, prefs.groupNoise.value) else null
         val requests = work.map {
             BatchAnalysisItem(it.base.messageId, AiAnalysisRequest(it.item.message.normalized(),
-                it.decision.matchedKeywords, profile, hints))
+                it.decision.matchedKeywords, profile, hints,
+                if (rules != null) recentContext(it.item.message, rules) else emptyList()))
         }
         LivePipelineState.show(LiveStage.ANALYZING, work.first().item.message.sourceType, "判断优先级")
         val key = if (config.enabled) vault.getApiKey(config.baseUrl) else null
@@ -203,7 +267,7 @@ class AnalysisCoordinator(
             val request = requests[index].request
             val primary = remote[job.base.messageId]
             val extra = if (primary != null && key != null && config.shouldEscalate(primary, request.matchedKeywords)) {
-                escalate(config, key, request)
+                escalate(config, key, request, job.item.message)
             } else null
             val failure = if (primary == null && blocked == null) error ?: AiError.INVALID_RESPONSE.name else null
             val reason = blocked ?: failure.orEmpty()
@@ -224,19 +288,29 @@ class AnalysisCoordinator(
             }
             persist(job.item, entity)
         }
+        if (error !in transientErrors) return false
+        onScheduleRecovery()
+        return true
     }
 
-    private suspend fun escalate(config: AiConfig, key: String, request: AiAnalysisRequest): AiAnalysisResult? {
+    private suspend fun escalate(config: AiConfig, key: String, request: AiAnalysisRequest,
+        message: CapturedMessageEntity): AiAnalysisResult? {
         val today = LocalDate.now().toString()
-        if (prefs.config.value != config || repo.blockReason(config, key, today) != null ||
-            !MessageFilterEngine.evaluate(request.message, repo.filterContext(prefs.policy.value, prefs.groupNoise.value)).sendToAi) return null
+        if (prefs.config.value != config || repo.blockReason(config, key, today) != null) return null
+        val rules = repo.filterContext(prefs.policy.value, prefs.groupNoise.value)
+        val decision = MessageFilterEngine.evaluate(request.message, rules)
+        if (!decision.sendToAi) return null
+        // A sender may have been blocked while the first provider request was in flight.
+        val checked = request.copy(recentContext = recentContext(message, rules), matchedKeywords = decision.matchedKeywords,
+            userProfile = prefs.userStatusProfile.value.takeIf { prefs.useProfileInAi.value && it.isNotBlank() })
         return try {
-            val result = analyzer.analyze(config.copy(model = config.escalationModel), key, request)
+            val result = analyzer.analyze(config.copy(model = config.escalationModel), key, checked)
             repo.logCall(today, AI_ESCALATED.name, false, result.promptTokens, result.completionTokens, result.estimatedCostUsd)
             repo.recordEvent(AI_ESCALATED, "已使用进阶模型复核", detail = result.priority.name)
             result
         } catch (e: AiException) {
             repo.logFailedCall(today, e)
+            if (e.error.name in transientErrors) onScheduleRecovery()
             repo.recordEvent(AI_ERROR, "进阶模型复核失败，保留原结果", detail = e.error.name)
             null
         }

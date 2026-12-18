@@ -8,6 +8,8 @@ import java.time.ZoneId
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aiinbox.core.ai.OpenAiCompatibleAnalyzer
+import com.aiinbox.core.ai.SettingsBackupCodec
+import kotlinx.coroutines.sync.withLock
 import com.aiinbox.core.contract.*
 import java.time.LocalDate
 import com.aiinbox.core.database.*
@@ -29,7 +31,7 @@ enum class PriorityFilter(val priority: String? = null) {
 }
 
 enum class SourceFilter {
-    ALL, WECHAT, WECOM, QQ, QQ_MAIL, GMAIL, SELF_TEST;
+    ALL, WECHAT, WECOM, QQ, DINGTALK, DISCORD, GITHUB, QQ_MAIL, GMAIL, SELF_TEST;
 
     val source get() = name.takeUnless { this == ALL }
     val label get() = source?.let(::sourceName) ?: "全部来源"
@@ -268,7 +270,7 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         notice("已删除 $count 条过期消息")
     }
 
-    fun saveAi(config: AiConfig, secret: String) = runAction {
+    fun saveAi(config: AiConfig, secret: String, testAfterSave: Boolean = false) = runAction {
         val vault = container.vault
         if (runCatching { OpenAiCompatibleAnalyzer.endpoint(config.baseUrl) }.isFailure ||
             config.model.isBlank() || config.model.any { it.isWhitespace() }) {
@@ -296,6 +298,7 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         keyStatus.value = vault.maskedPreview()
         connection.value = null
         notice("AI 设置已保存")
+        if (testAfterSave) testSavedConnection()
     }
 
     fun clearKey() = runAction {
@@ -306,7 +309,9 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         notice("密钥已清除，AI 已关闭")
     }
 
-    fun probe() = runAction {
+    fun probe() = runAction { testSavedConnection() }
+
+    private suspend fun testSavedConnection() {
         connection.value = "测试中…"
         val config = ai.config.value
         connection.value = withContext(Dispatchers.IO) {
@@ -422,6 +427,84 @@ class UiViewModel(app: Application) : AndroidViewModel(app) {
         focusMode.value = true
         keywordSuggestions.value = null
         notice("数据与密钥已清空，已恢复默认设置")
+    }
+
+    suspend fun buildSettingsBackupJson(): String = container.gate.withLock {
+        val rules = repo.filterContext(ai.policy.value, ai.groupNoise.value)
+        val daily = ai.dailyBriefing.value
+        val listener = settings.value
+        val data = SettingsBackupData(
+            outboundPolicy = rules.policy, groupNoisePolicy = rules.groupNoise, keywords = rules.keywordRules,
+            chatRules = rules.chatRules, dndSchedule = ai.dnd.value, dailyBriefingEnabled = daily.enabled,
+            dailyBriefingHour = daily.hour, dailyBriefingMinute = daily.minute, dailyBriefingNotify = daily.notifyOnGenerate,
+            todoReminderPolicy = ai.todoReminder.value, retentionDays = ai.retentionDays.value,
+            userStatusProfile = ai.userStatusProfile.value, useProfileInAi = ai.useProfileInAi.value,
+            themePreset = ai.themePreset.value.name, darkMode = ai.darkMode.value.name,
+            enabledSources = SourceType.entries.filter { it.packageName != null }.associate { it.name to listener.enabled(it) }
+        )
+        val json = SettingsBackupCodec.encode(data)
+        // Check for an accidental paste into a free-text setting as well.
+        if (container.vault.hasApiKey()) {
+            val key = requireNotNull(container.vault.getApiKey(ai.config.value.baseUrl))
+            require(sequenceOf(data.userStatusProfile).plus(data.keywords.map { it.keyword })
+                .plus(data.chatRules.map { it.value }).plus(data.groupNoisePolicy.customMuteKeywords)
+                .none { it.contains(key) })
+        }
+        repo.recordEvent(ListenerEventType.SETTINGS_BACKUP, "已生成规则与设置备份")
+        json
+    }
+
+    suspend fun restoreSettingsBackupJson(json: String) {
+        val data = SettingsBackupCodec.decode(json)
+        container.gate.withLock {
+            repo.replaceRules(data)
+            ai.keywordsSeeded = true
+            ai.setPolicy(data.outboundPolicy)
+            ai.saveGroupNoise(data.groupNoisePolicy)
+            ai.saveDnd(data.dndSchedule)
+            ai.saveDailyBriefing(DailyBriefingSettings(data.dailyBriefingEnabled, data.dailyBriefingHour,
+                data.dailyBriefingMinute, data.dailyBriefingNotify))
+            ai.saveTodoReminder(data.todoReminderPolicy)
+            ai.setRetention(data.retentionDays)
+            ai.saveUserProfile(data.userStatusProfile, data.useProfileInAi)
+            ai.setThemePreset(UiThemePreset.fromName(data.themePreset))
+            ai.setDarkMode(UiDarkMode.fromName(data.darkMode))
+            save(settings.value.withSources(data.enabledSources))
+            keywordSuggestions.value = null
+            repo.recordEvent(ListenerEventType.SETTINGS_RESTORE, "已恢复规则与设置")
+        }
+    }
+
+    fun exportSettings(uri: Uri) = runIoAction {
+        val json = try {
+            buildSettingsBackupJson()
+        } catch (_: IllegalArgumentException) {
+            return@runIoAction notice("配置包含疑似密钥或无效内容，请检查个人状态和规则")
+        }
+        val resolver = getApplication<Application>().contentResolver
+        checkNotNull(resolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(json) }
+        notice("已导出规则与设置")
+    }
+
+    fun importSettings(uri: Uri) = runIoAction {
+        val resolver = getApplication<Application>().contentResolver
+        try {
+            val bytes = ByteArray(SettingsBackupCodec.MAX_BYTES + 1)
+            var size = 0
+            checkNotNull(resolver.openInputStream(uri)).use { input ->
+                while (size < bytes.size) {
+                    val count = input.read(bytes, size, bytes.size - size)
+                    if (count < 0) break
+                    require(count > 0)
+                    size += count
+                }
+            }
+            require(size <= SettingsBackupCodec.MAX_BYTES)
+            restoreSettingsBackupJson(bytes.decodeToString(0, size, throwOnInvalidSequence = true))
+            notice("已恢复规则与设置")
+        } catch (_: IllegalArgumentException) {
+            notice("配置文件无效、版本不支持或超过 1 MB")
+        }
     }
 
     fun export(redacted: Boolean = true) = runAction {

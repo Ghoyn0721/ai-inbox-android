@@ -43,7 +43,7 @@ import com.aiinbox.core.contract.*
 private val compactPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
 
 internal val ListenerSettings.enabledSourceCount: Int
-    get() = listOf(captureWeChat, captureWeCom, captureQq, captureQqMail, captureGmail, captureSelfTest).count { it }
+    get() = SourceType.entries.count(::enabled)
 
 @Composable
 internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (ManageRoute) -> Unit) {
@@ -116,6 +116,10 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
                 Icons.Default.CheckCircle) { open(ManageRoute.TodoReminderSettings) }
         }
         FolderGroup("外观与系统") {
+            FolderRow(ManageRoute.SetupGuide.title, "4 步完成权限、滤噪与 AI 快速配置", Icons.Default.Info) {
+                open(ManageRoute.SetupGuide)
+            }
+            FolderDivider()
             FolderRow(ManageRoute.Appearance.title, "${preset.label} · ${mode.label}",
                 leadingDot = Color(preset.swatchHex)) { open(ManageRoute.Appearance) }
             FolderDivider()
@@ -130,7 +134,7 @@ internal fun ManageRootScreen(vm: UiViewModel, scroll: ScrollState, open: (Manag
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AiModel(vm: UiViewModel) {
+internal fun AiModel(vm: UiViewModel, setup: Boolean = false) {
     val saved by vm.ai.config.collectAsStateWithLifecycle()
     val policy by vm.ai.policy.collectAsStateWithLifecycle()
     val keyStatus by vm.keyStatus.collectAsStateWithLifecycle()
@@ -148,14 +152,16 @@ internal fun AiModel(vm: UiViewModel) {
         return clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
     }
     fun save() {
-        vm.saveAi(draft.copy(baseUrl = draft.baseUrl.trim().trimEnd('/'), model = draft.model.trim()), secret.trim())
+        vm.saveAi(draft.copy(enabled = setup || draft.enabled, baseUrl = draft.baseUrl.trim().trimEnd('/'),
+            model = draft.model.trim()), secret.trim(), testAfterSave = setup)
         secret = ""
         showSecret = false
     }
 
-    Panel {
+    if (!setup) Panel {
         Text("AI 分析 · ${if (saved.enabled) "运行中" else "已关闭"}", style = MaterialTheme.typography.titleMedium)
         Caption(if (policy == AiOutboundPolicy.ALL_EXCEPT_BLACKLIST) "黑名单外全部允许" else "仅允许白名单")
+        Caption("分析时会附带同一会话近 5 分钟内符合外发规则的最多 3 条前文，每条最多 120 字。")
         Toggle("启用 AI 分析", draft.enabled) { draft = draft.copy(enabled = it) }
         Toggle("异常或超限时回退本地规则", draft.fallbackToLocalOnLimitOrError) {
             draft = draft.copy(fallbackToLocalOnLimitOrError = it)
@@ -211,7 +217,9 @@ internal fun AiModel(vm: UiViewModel) {
             }
         }
         Caption("更改地址时需重新填写密钥。清除密钥会停用 AI。")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (setup) {
+            Button(onClick = ::save, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("保存并测试连接") }
+        } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = ::save, enabled = !busy, modifier = Modifier.weight(1f)) { Text("保存 AI 设置") }
             OutlinedButton(onClick = vm::probe, enabled = !busy, modifier = Modifier.weight(1f)) { Text("测试连接") }
         }
@@ -379,6 +387,31 @@ internal fun Storage(vm: UiViewModel) {
     val days by vm.ai.retentionDays.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     var confirm by remember { mutableStateOf(false) }
+    var importUri by remember { mutableStateOf<Uri?>(null) }
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
+        it?.let(vm::exportSettings)
+    }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { importUri = it }
+    Panel {
+        Text("规则与设置备份", style = MaterialTheme.typography.titleMedium)
+        Caption("仅包含规则、关键词、滤噪与提醒偏好，不包含 API 密钥与聊天记录。")
+        Caption("配置还包含会话规则名称、个人状态、来源、主题及保留天数，请妥善保管。")
+        OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+            runCatching { create.launch("ai-inbox-settings.json") }.onFailure { vm.notice("无法打开文件选择器") }
+        }) { Text("导出配置 (JSON)") }
+        OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+            runCatching { open.launch(arrayOf("application/json", "text/plain")) }.onFailure { vm.notice("无法打开文件选择器") }
+        }) { Text("导入配置 (JSON)") }
+    }
+    importUri?.let { uri ->
+        AlertDialog(onDismissRequest = { importUri = null }, title = { Text("恢复规则与设置？") },
+            text = { Text("将替换本机规则、关键词和偏好，包括 AI 外发范围和消息保留天数。仅导入可信备份。") },
+            confirmButton = { TextButton(enabled = !busy, onClick = {
+                importUri = null
+                vm.importSettings(uri)
+            }) { Text("确认恢复") } },
+            dismissButton = { TextButton(onClick = { importUri = null }) { Text("取消") } })
+    }
     Panel {
         Text("本地消息保留", style = MaterialTheme.typography.titleMedium)
         Caption("选择后立即清理过期消息及分析，无法恢复。")

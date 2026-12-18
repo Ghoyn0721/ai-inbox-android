@@ -89,6 +89,9 @@ internal fun sourceName(source: String) = when (source) {
     "WECOM" -> "企业微信"
     "QQ" -> "QQ"
     "QQ_MAIL" -> "QQ邮箱"
+    "DINGTALK" -> "钉钉"
+    "DISCORD" -> "Discord"
+    "GITHUB" -> "GitHub"
     "GMAIL" -> "Gmail"
     "SELF_TEST" -> "自测"
     else -> source
@@ -105,6 +108,9 @@ internal fun sourceDisplay(source: String): BadgeStyle {
         "WECOM" -> if (dark) Color(0xFFA6BFFA) else Color(0xFF315A9D)
         "QQ" -> if (dark) Color(0xFF8FD4EA) else Color(0xFF14627B)
         "QQ_MAIL" -> if (dark) Color(0xFFC9B8ED) else Color(0xFF60488B)
+        "DINGTALK" -> if (dark) Color(0xFF94C6FF) else Color(0xFF225E96)
+        "DISCORD" -> if (dark) Color(0xFFBCBEFF) else Color(0xFF50489B)
+        "GITHUB" -> if (dark) Color(0xFFC4CCD5) else Color(0xFF394453)
         "GMAIL" -> if (dark) Color(0xFFE7ABAC) else Color(0xFF894148)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }

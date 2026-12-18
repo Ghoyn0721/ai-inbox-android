@@ -12,8 +12,8 @@ android {
         applicationId = "com.aiinbox.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.3.1-phase3"
+        versionCode = 10
+        versionName = "0.4.0-phase4"
     }
     buildFeatures {
         compose = true

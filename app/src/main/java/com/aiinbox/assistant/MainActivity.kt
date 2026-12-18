@@ -124,6 +124,9 @@ internal fun RuntimeSnapshot.label() = when (connectionStatus) {
 
 @Composable
 private fun Inbox(pending: NotificationDestination?, consumed: () -> Unit, vm: UiViewModel = viewModel()) {
+    val completed by vm.ai.onboardingCompleted.collectAsStateWithLifecycle()
+    // Latch the initial permission state so returning from Settings does not dismiss step one.
+    var showSetup by rememberSaveable { mutableStateOf(!completed && !vm.permissions.value.access) }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -165,6 +168,17 @@ private fun Inbox(pending: NotificationDestination?, consumed: () -> Unit, vm: U
                 }
             }
         }
+    }
+    if (showSetup && !completed) {
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+                OnboardingScreen(vm) {
+                    showSetup = false
+                    vm.ai.setOnboardingCompleted(true)
+                }
+            }
+        }
+        return
     }
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -225,8 +239,12 @@ private fun ManageHost(vm: UiViewModel, route: ManageRoute, onBack: () -> Unit, 
             .togetherWith(fadeOut(tween(100)))
     }, label = "管理目录") { page ->
         Column(Modifier.fillMaxSize()) {
-            if (page != ManageRoute.Root) SubPageHeader(page, onBack)
+            if (page != ManageRoute.Root && page != ManageRoute.SetupGuide) SubPageHeader(page, onBack)
             when (page) {
+                ManageRoute.SetupGuide -> OnboardingScreen(vm) {
+                    vm.ai.setOnboardingCompleted(true)
+                    onBack()
+                }
                 ManageRoute.Root -> ManageRootScreen(vm, rootScroll, open)
                 ManageRoute.EventLogs -> EventLogs(vm)
                 ManageRoute.Corrections -> Corrections(vm)
@@ -256,7 +274,7 @@ private fun ManageHost(vm: UiViewModel, route: ManageRoute, onBack: () -> Unit, 
                         ManageRoute.StatusOverview -> StatusOverview(vm, open)
                         ManageRoute.DiagnosticsExport -> DiagnosticsExport(vm)
                         ManageRoute.Storage -> Storage(vm)
-                        ManageRoute.Root, ManageRoute.EventLogs, ManageRoute.Corrections -> Unit
+                        ManageRoute.Root, ManageRoute.SetupGuide, ManageRoute.EventLogs, ManageRoute.Corrections -> Unit
                     }
                 }
             }

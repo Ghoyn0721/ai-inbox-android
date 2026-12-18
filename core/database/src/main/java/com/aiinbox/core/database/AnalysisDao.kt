@@ -22,6 +22,21 @@ private const val USAGE = """SELECT
 
 @Dao
 interface AnalysisDao {
+    @Query("""SELECT * FROM captured_messages
+        WHERE sourceType = :sourceType AND conversationLabel = :conversationLabel AND id < :beforeMessageId
+        AND receivedAtMillis BETWEEN :sinceMillis AND
+            (SELECT receivedAtMillis FROM captured_messages WHERE id = :beforeMessageId)
+        AND contentKind = 'TEXT' AND body IS NOT NULL AND trim(body) != ''
+        ORDER BY receivedAtMillis DESC, id DESC LIMIT :limit""")
+    suspend fun findRecentConversationMessages(sourceType: String, conversationLabel: String,
+        beforeMessageId: Long, sinceMillis: Long, limit: Int = 3): List<CapturedMessageEntity>
+
+    @Query("""SELECT m.id FROM captured_messages m LEFT JOIN message_analyses a ON m.id = a.messageId
+        WHERE m.receivedAtMillis >= :sinceMillis AND (a.status IS NULL OR a.status IN ('PENDING','FAILED')
+        OR (a.status = 'LOCAL_FALLBACK' AND a.errorMessage IN ('NETWORK_ERROR','TIMEOUT','SERVER_ERROR','RATE_LIMITED')))
+        ORDER BY m.receivedAtMillis DESC, m.id DESC LIMIT :limit""")
+    suspend fun findRecoverableMessageIds(sinceMillis: Long, limit: Int = 20): List<Long>
+
     @Query("""SELECT COUNT(*) AS todayTotal,
         COUNT(CASE WHEN a.priority = 'P0' THEN 1 END) AS todayP0,
         COUNT(CASE WHEN a.priority = 'P1' THEN 1 END) AS todayP1,
@@ -34,6 +49,9 @@ interface AnalysisDao {
         COUNT(CASE WHEN m.sourceType = 'QQ' THEN 1 END) AS todayQq,
         COUNT(CASE WHEN m.sourceType = 'QQ_MAIL' THEN 1 END) AS todayQqMail,
         COUNT(CASE WHEN m.sourceType = 'GMAIL' THEN 1 END) AS todayGmail,
+        COUNT(CASE WHEN m.sourceType = 'DINGTALK' THEN 1 END) AS todayDingTalk,
+        COUNT(CASE WHEN m.sourceType = 'DISCORD' THEN 1 END) AS todayDiscord,
+        COUNT(CASE WHEN m.sourceType = 'GITHUB' THEN 1 END) AS todayGitHub,
         MAX(m.receivedAtMillis) AS lastReceivedAtMillis
         FROM captured_messages AS m LEFT JOIN message_analyses AS a ON m.id = a.messageId
         WHERE m.receivedAtMillis >= :todayStartMillis""")

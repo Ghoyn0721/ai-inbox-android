@@ -27,6 +27,39 @@ class ParserTest {
             ParseOptions(selfTestPackage = "test.app")).single().sourceType)
     }
 
+    @Test fun collaborationSourcesUseImRules() {
+        for ((pkg, source) in listOf("com.alibaba.android.rimet" to SourceType.DINGTALK, "com.discord" to SourceType.DISCORD)) {
+            val snapshot = base.copy(packageName = pkg, isGroupConversation = true, text = "甲：提交报告")
+            with(parse(snapshot).single()) {
+                assertEquals(source, sourceType)
+                assertEquals("甲", sender)
+                assertEquals("提交报告", body)
+                assertEquals(ChatType.GROUP, chatType)
+            }
+            assertEquals(ChatType.DIRECT, parse(snapshot.copy(isGroupConversation = false)).single().chatType)
+        }
+    }
+
+    @Test fun githubPreservesIssueTitleAndMultilineBody() {
+        val issue = base.copy(packageName = "com.github.android", title = " repo/app #42 ", text = "PR: review")
+        with(parse(issue.copy(bigText = "PR: review requested", isGroupConversation = false)).single()) {
+            assertEquals(SourceType.GITHUB, sourceType)
+            assertEquals(ChatType.UNKNOWN, chatType)
+            assertEquals("repo/app #42", sender)
+            assertEquals(sender, conversationLabel)
+            assertEquals(COMPLETE, captureStatus)
+            assertEquals("PR: review requested", body)
+        }
+        val expanded = issue.copy(title = "GitHub", titleBig = "repo/app #42")
+        assertEquals("repo/app #42", parse(expanded).single().sender)
+        val lines = issue.copy(text = null, textLines = listOf("A", "", "B"), isGroupConversation = true)
+        assertEquals("A\nB", parse(lines).single().body)
+        assertEquals(ChatType.GROUP, parse(lines).single().chatType)
+        assertEquals(PARTIAL, parse(issue.copy(title = null)).single().captureStatus)
+        assertEquals(BODY_HIDDEN, parse(issue.copy(text = null)).single().captureStatus)
+        assertNull(parse(issue.copy(text = "敏感通知内容已隐藏")).single().body)
+    }
+
     @Test fun qqDirectAndTimGroup() {
         val qq = base.copy(packageName = "com.tencent.mobileqq", title = "小林", text = "时间：10:00",
             isGroupConversation = false)

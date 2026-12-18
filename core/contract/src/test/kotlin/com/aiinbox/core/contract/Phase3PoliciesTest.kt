@@ -56,9 +56,43 @@ class Phase3PoliciesTest {
         assertEquals(at("2027-01-01T09:00"), DeadlineParser.parseMillis("明天9点", at("2026-12-31T21:00"), zone))
     }
 
+    @Test fun explicitAndUpcomingIsoWeekdays() {
+        for (unit in listOf("周", "星期", "礼拜")) {
+            for ((day, date) in listOf("本$unit" + "一" to 14, "这$unit" + "三" to 16,
+                unit + "五" to 18, unit + "天" to 20, unit + "二" to 22,
+                "下$unit" + "一" to 21, "下$unit" + "日" to 27)) {
+                assertEquals(day, at("2026-12-${date}T08:00"), DeadlineParser.parseMillis(day + "八点", anchor, zone))
+            }
+        }
+        assertEquals(at("2027-01-04T08:00"), DeadlineParser.parseMillis("下周一8点", at("2026-12-31T12:00"), zone))
+    }
+
+    @Test fun colloquialDaysPeriodsNumbersAndQualifiers() {
+        fun check(iso: String, vararg texts: String) = texts.forEach {
+            assertEquals(it, at("2026-12-$iso"), DeadlineParser.parseMillis(it, anchor, zone))
+        }
+        check("18T08:30", "今早八点半前", "今晨 8:30 之前", "今日早上八点三十分", "今天上午8点半")
+        check("18T20:00", "今晚八点以前", "今夜20点截止", "今天晚上八点截至", "今天晚间八点")
+        check("19T09:15", "明早九点一刻", "明晨9:15", "明日清晨九点十五分", "明天早晨九点一刻")
+        check("19T14:45", "明天下午两点三刻", "明天下午十四点四十五分")
+        check("19T18:30", "明晚6点半", "明天傍晚18点半")
+        check("20T23:59", "后晚十一点五十九分", "后天二十三点五十九分")
+        check("18T00:00", "今日零点", "今天〇点")
+        check("18T12:00", "今晚12点", "今天中午十二点")
+        check("18T16:00", "今天下午四点", "今天下午16点", "今天下午四点 之前")
+        check("19T10:00", "明早十点", "明天上午十点")
+        check("19T13:00", "明天中午13点")
+        check("20T11:00", "后天中午十一点")
+        for (text in listOf("明早", "明天截止", "明天24点", "明天24:00", "2026-12-19 24:00", "本周六")) {
+            assertEquals(text, at("2026-12-20T00:00") - 1, DeadlineParser.parseMillis(text, anchor, zone))
+        }
+    }
+
     @Test fun noApproximationOrSilentClockAdjustment() {
-        for (text in listOf(null, "", "明早", "明天或后天", "尽快", "下周五", "20:30", "5/6", "2026-02-29",
-            "2月30日", "今天24点", "今日 12:60", "12月1日 到 3日", "2026/12-19", "今晚12点", "明天截止")) {
+        for (text in listOf(null, "", "下个月", "明天或后天", "尽快", "下周", "20:30", "5/6", "2026-02-29",
+            "2月30日", "今天24点半", "今日 12:60", "12月1日 到 3日", "2026/12-19", "今晚5点", "明晚零点",
+            "明天中午两点", "明天中午14点", "今天上午15点", "明早晚上八点", "明天二十五点", "25点",
+            "今天25点", "明天八点六十分", "今天24:01", "0000-01-01", "2026-02-30", "明天一二点")) {
             assertNull(text, DeadlineParser.parseMillis(text, anchor, zone))
         }
         for (text in listOf("2026-03-08 02:30", "2026-11-01 01:30")) {

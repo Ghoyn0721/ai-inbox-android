@@ -157,12 +157,26 @@ class PriorityAlertNotifier(private val context: Context) {
             .setCategory(if (isP0) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_MESSAGE)
             .setSound(sound(sounds.uri(priority)))
             .apply { if (vibrate) setVibrate(pattern(isP0)) }
+            .apply {
+                if (id > 0) addAction(R.drawable.ic_notification, "加入待办",
+                    inlineAction(NotificationActionReceiver.ACTION_ALERT_CREATE_TODO, id, 1))
+            }
             .setOnlyAlertOnce(false)
             .setContentText(summary).setStyle(NotificationCompat.BigTextStyle().bigText(details))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(pending).setAutoCancel(true).build()
         manager.notify("alert_$id", id.toInt(), notification)
         return true
+    }
+
+    private fun inlineAction(action: String, id: Long, slot: Int): PendingIntent {
+        val key = if (action == NotificationActionReceiver.ACTION_ALERT_CREATE_TODO)
+            NotificationActionReceiver.EXTRA_MESSAGE_ID else NotificationActionReceiver.EXTRA_TODO_ID
+        // The URI keeps the full Long distinct even if request codes wrap.
+        val intent = Intent(context, NotificationActionReceiver::class.java).setAction(action)
+            .setData(Uri.parse("aiinbox://action/$slot/$id")).putExtra(key, id)
+        return PendingIntent.getBroadcast(context, id.toInt() * 4 + slot, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
     fun sendTodoReminder(todo: TodoEntity, vibrate: Boolean) =
@@ -191,6 +205,14 @@ class PriorityAlertNotifier(private val context: Context) {
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
             .setContentIntent(pending).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .apply {
+                if (tab == TAB_TODO) {
+                    addAction(R.drawable.ic_notification, "标记完成",
+                        inlineAction(NotificationActionReceiver.ACTION_TODO_DONE, id, 2))
+                    addAction(R.drawable.ic_notification, "延迟 1 小时",
+                        inlineAction(NotificationActionReceiver.ACTION_TODO_SNOOZE_1H, id, 3))
+                }
+            }
             .setCategory(NotificationCompat.CATEGORY_REMINDER).build()
         manager.notify("${tab}_$id", id.toInt(), notification)
         return true

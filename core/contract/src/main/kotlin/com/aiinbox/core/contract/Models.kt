@@ -4,6 +4,7 @@ enum class SourceType(val packageName: String?) {
     WECHAT("com.tencent.mm"), WECOM("com.tencent.wework"),
     SELF_TEST("com.aiinbox.assistant"), QQ("com.tencent.mobileqq"),
     QQ_MAIL("com.tencent.androidqqmail"), GMAIL("com.google.android.gm"),
+    DINGTALK("com.alibaba.android.rimet"), DISCORD("com.discord"), GITHUB("com.github.android"),
     EMAIL(null), CALENDAR(null), UNKNOWN(null);
 
     companion object {
@@ -15,6 +16,9 @@ enum class SourceType(val packageName: String?) {
             name == QQ.packageName || name == "com.tencent.tim" || name == "com.tencent.minihd.qq" -> QQ
             name == QQ_MAIL.packageName -> QQ_MAIL
             name == GMAIL.packageName -> GMAIL
+            name == DINGTALK.packageName -> DINGTALK
+            name == DISCORD.packageName -> DISCORD
+            name == GITHUB.packageName -> GITHUB
             else -> UNKNOWN
         }
     }
@@ -28,7 +32,7 @@ enum class ListenerEventType {
     FILTERED_OUT, PARSE_WARNING, ACTIVE_SYNC, ERROR, EXPORT, CLEARED,
     AI_ANALYZED, AI_CACHE_HIT, AI_SKIPPED, AI_FALLBACK, AI_ERROR, P0_ALERT_SENT, P1_ALERT_SENT, RETENTION_CLEANUP,
     ALERT_SUPPRESSED_DND, TODO_AUTO_CREATED, TODO_REMINDER_SENT, BRIEFING_GENERATED, USER_CORRECTED,
-    AI_BATCH_ANALYZED, AI_ESCALATED
+    AI_BATCH_ANALYZED, AI_ESCALATED, AI_RECOVERY_RETRY, SETTINGS_BACKUP, SETTINGS_RESTORE
 }
 
 data class MessageSourceDescriptor(

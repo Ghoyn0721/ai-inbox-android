@@ -26,6 +26,7 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <receiver android:name=".notification.NotificationActionReceiver" android:exported="false" />
         <receiver android:name=".BootRebindReceiver"
             android:exported="true"
             android:permission="android.permission.RECEIVE_BOOT_COMPLETED">

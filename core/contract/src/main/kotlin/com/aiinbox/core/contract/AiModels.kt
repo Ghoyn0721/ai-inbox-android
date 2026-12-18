@@ -30,11 +30,14 @@ data class AiConfig(
     val escalationConfidenceThreshold: Double = 0.65
 )
 
+data class ConversationContextItem(val body: String, val isSameSender: Boolean = false)
+
 data class AiAnalysisRequest(
     val message: NormalizedMessage,
     val matchedKeywords: List<String> = emptyList(),
     val userProfile: String? = null,
-    val recentCorrections: List<UserCorrectionHint> = emptyList()
+    val recentCorrections: List<UserCorrectionHint> = emptyList(),
+    val recentContext: List<ConversationContextItem> = emptyList()
 )
 
 data class UserCorrectionHint(

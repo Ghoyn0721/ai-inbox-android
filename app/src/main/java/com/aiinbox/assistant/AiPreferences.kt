@@ -28,6 +28,14 @@ data class DailyBriefingSettings(
 class AiPreferences(context: Context) {
     private val app = context.applicationContext
     private val prefs = context.getSharedPreferences("ai_settings", Context.MODE_PRIVATE)
+    private val onboardingState = MutableStateFlow(prefs.getBoolean("onboardingCompleted", false))
+    val onboardingCompleted = onboardingState.asStateFlow()
+
+    fun setOnboardingCompleted(value: Boolean) {
+        prefs.edit().putBoolean("onboardingCompleted", value).apply()
+        onboardingState.value = value
+    }
+
     private val defaults = AiConfig()
     private fun number(key: String, default: Double) = prefs.getString(key, null)?.toDoubleOrNull() ?: default
     private val configState = MutableStateFlow(AiConfig(
@@ -201,6 +209,7 @@ class AiPreferences(context: Context) {
 
     fun reset() {
         prefs.edit().clear().apply()
+        onboardingState.value = false
         themeState.value = UiThemePreset.SLATE
         darkState.value = UiDarkMode.SYSTEM
         profileState.value = ""

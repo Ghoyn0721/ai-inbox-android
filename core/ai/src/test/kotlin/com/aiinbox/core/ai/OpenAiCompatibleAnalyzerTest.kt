@@ -65,6 +65,22 @@ class OpenAiCompatibleAnalyzerTest {
         assertFalse(user.contains("private sender"))
     }
 
+    @Test fun contextIsBoundedAndCannotSupplyTheDeadline() {
+        val request = AiAnalysisRequest(message, recentContext = listOf(ConversationContextItem("older"),
+            ConversationContextItem("x".repeat(140)), ConversationContextItem("下周五", true), ConversationContextItem("确认")))
+        reply(json.replace("明天", "下周五"))
+        assertNull(runBlocking { analyzer.analyze(config, secret, request) }.deadline)
+        val payload = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val user = payload.getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonPrimitive.content
+        val context = Json.parseToJsonElement(user).jsonObject.getValue("recentContext").jsonArray
+        assertEquals(3, context.size)
+        assertEquals("x".repeat(120), context.first().jsonObject.getValue("body").jsonPrimitive.content)
+        assertEquals("下周五", context[1].jsonObject.getValue("body").jsonPrimitive.content)
+        assertTrue(context[1].jsonObject.getValue("isSameSender").jsonPrimitive.boolean)
+        assertFalse(context.last().jsonObject.getValue("isSameSender").jsonPrimitive.boolean)
+        assertFalse(AiPromptBuilder.user(AiAnalysisRequest(message)).contains("recentContext"))
+    }
+
     @Test fun fencedAndUnsupportedDeadline() {
         reply("结果\n```json\n" + json.replace("明天", "下周五") + "\n```")
         assertNull(analyze().deadline)

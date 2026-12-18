@@ -65,6 +65,15 @@ class MessageFilterEngineTest {
     private fun group(text: String, noise: GroupNoisePolicy = GroupNoisePolicy()) =
         engine.evaluate(message.copy(body = text), FilterContext(groupNoise = noise))
 
+    @Test fun collaborationImOnlyBypassesWhitelistForProtectedDirectChats() {
+        val context = FilterContext(AiOutboundPolicy.WHITELIST_ONLY)
+        for (source in listOf(SourceType.DINGTALK, SourceType.DISCORD, SourceType.GITHUB)) {
+            val direct = message.copy(sourceType = source, chatType = ChatType.DIRECT)
+            assertEquals(source != SourceType.GITHUB, engine.evaluate(direct, context).sendToAi)
+            assertFalse(engine.evaluate(message.copy(sourceType = source), context).sendToAi)
+        }
+    }
+
     @Test fun directImProtectionOverridesRulesButStillRequiresUsableText() {
         val context = FilterContext(AiOutboundPolicy.WHITELIST_ONLY, listOf(blacklist, keywordsOnly), groupNoise = muted)
         for (source in listOf(SourceType.WECHAT, SourceType.WECOM, SourceType.QQ)) {

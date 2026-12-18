@@ -32,21 +32,28 @@ private val targets = listOf(RuleMatchTarget.CONVERSATION to "会话", RuleMatch
     RuleMatchTarget.SENDER to "发送者", RuleMatchTarget.ANY to "任意字段")
 
 @Composable
-internal fun Sources(vm: UiViewModel) {
+internal fun Sources(vm: UiViewModel, includeDebug: Boolean = true) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    FolderGroup("即时通讯") {
+    FolderGroup("即时通讯与协作") {
         SourceToggle("微信", settings.captureWeChat) { vm.save(settings.copy(captureWeChat = it)) }
         FolderDivider()
         SourceToggle("企业微信", settings.captureWeCom) { vm.save(settings.copy(captureWeCom = it)) }
         FolderDivider()
         SourceToggle("QQ / TIM", settings.captureQq) { vm.save(settings.copy(captureQq = it)) }
+        FolderDivider()
+        SourceToggle("钉钉", settings.captureDingTalk) { vm.save(settings.copy(captureDingTalk = it)) }
+        FolderDivider()
+        SourceToggle("Discord", settings.captureDiscord) { vm.save(settings.copy(captureDiscord = it)) }
     }
     FolderGroup("电子邮箱") {
         SourceToggle("QQ 邮箱", settings.captureQqMail) { vm.save(settings.copy(captureQqMail = it)) }
         FolderDivider()
         SourceToggle("Gmail", settings.captureGmail) { vm.save(settings.copy(captureGmail = it)) }
     }
-    FolderGroup("调试") {
+    FolderGroup("开发与协作") {
+        SourceToggle("GitHub", settings.captureGitHub) { vm.save(settings.copy(captureGitHub = it)) }
+    }
+    if (includeDebug) FolderGroup("调试") {
         SourceToggle("捕获自测通知", settings.captureSelfTest) { vm.save(settings.copy(captureSelfTest = it)) }
     }
 }
@@ -184,7 +191,7 @@ internal fun RulesHub(vm: UiViewModel, open: (ManageRoute) -> Unit) {
         Toggle("私聊免屏蔽保护", noise.protectDirectChats) {
             vm.saveGroupNoise(noise.copy(protectDirectChats = it))
         }
-        Caption("开启后，微信/企业微信/QQ 私聊不参与群注水屏蔽，也不受黑名单和仅白名单限制。")
+        Caption("开启后，微信、企业微信、QQ、钉钉和 Discord 私聊不参与群注水屏蔽，也不受黑名单和仅白名单限制。")
     }
     FolderGroup {
         val categories = GroupNoiseCategory.entries.count(noise::filters)
@@ -208,6 +215,7 @@ internal fun RulesHub(vm: UiViewModel, open: (ManageRoute) -> Unit) {
         ), policy, vm.ai::setPolicy)
         Caption(if (noise.protectDirectChats) "开启 AI 后，受保护的私聊即使在仅白名单模式下也会发送给 AI。"
             else "AI 接收来源、正文、聊天类型和命中词，黑名单优先。")
+        Caption("同一会话近 5 分钟内的前文也按外发规则筛选，最多发送 3 条，每条最多 120 字。")
     }
 }
 
@@ -318,7 +326,7 @@ internal fun List<ChatRuleEntity>.conversationRule(source: String, name: String,
     }
 
 private val ConversationCandidate.isDirectIm: Boolean
-    get() = chatType == "DIRECT" && sourceType in setOf("WECHAT", "WECOM", "QQ")
+    get() = chatType == "DIRECT" && MessageFilterEngine.DIRECT_IM_SOURCES.any { it.name == sourceType }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

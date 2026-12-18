@@ -12,11 +12,12 @@ object MessageFilterEngine {
         }
     }
 
-    private val directSources = setOf(SourceType.WECHAT, SourceType.WECOM, SourceType.QQ)
+    val DIRECT_IM_SOURCES = setOf(SourceType.WECHAT, SourceType.WECOM, SourceType.QQ,
+        SourceType.DINGTALK, SourceType.DISCORD)
     private val mentionEveryone = Regex("""@所有人|@?全体成员|@all\b""", RegexOption.IGNORE_CASE)
 
     fun isDirectImChat(message: NormalizedMessage): Boolean =
-        message.chatType == ChatType.DIRECT && message.sourceType in directSources
+        message.chatType == ChatType.DIRECT && message.sourceType in DIRECT_IM_SOURCES
 
     fun hasMentionAll(body: String): Boolean = mentionEveryone.containsMatchIn(body)
 

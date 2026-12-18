@@ -17,6 +17,9 @@ data class TodayDashboardStats(
     val todayWeCom: Long = 0,
     val todayQq: Long = 0,
     val todayQqMail: Long = 0,
+    val todayDingTalk: Long = 0,
+    val todayDiscord: Long = 0,
+    val todayGitHub: Long = 0,
     val todayGmail: Long = 0,
     val lastReceivedAtMillis: Long? = null
 )
@@ -60,6 +63,16 @@ class InboxRepository(
         if (replace) clearKeywords()
         val existing = keywordRules().mapTo(mutableSetOf()) { it.keyword.lowercase() }
         insertKeywords(words.filterNot { it.lowercase() in existing }.map { KeywordRuleEntity(keyword = it) })
+    }
+
+    suspend fun replaceRules(backup: SettingsBackupData) = db.withTransaction {
+        clearKeywords()
+        clearChats()
+        insertKeywords(backup.keywords.map { KeywordRuleEntity(keyword = it.keyword, enabled = it.enabled) })
+        for (rule in backup.chatRules) {
+            upsertChatRule(ChatRuleEntity(value = rule.value, action = rule.action.name, target = rule.target.name,
+                sourceType = rule.sourceType?.name, enabled = rule.enabled))
+        }
     }
 
     suspend fun resetDefaultKeywords() = db.withTransaction {
@@ -149,6 +162,8 @@ class InboxRepository(
 
     suspend fun createTodoFromMessage(messageId: Long): Long? = db.withTransaction {
         val item = findMessageWithAnalysis(messageId) ?: return@withTransaction null
+        // A repeated notification action must not overwrite a user-edited deadline.
+        if (findTodoBySourceMessageId(messageId) != null) return@withTransaction null
         insertTodoIfAbsent(item.message, item.analysis)
     }
 
@@ -157,15 +172,52 @@ class InboxRepository(
         return db.withTransaction { insertTodoIfAbsent(item.message, entity) }
     }
 
+    private fun similarTitles(left: String, right: String): Boolean {
+        val a = left.lowercase().filter(Char::isLetterOrDigit)
+        val b = right.lowercase().filter(Char::isLetterOrDigit)
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (a.contains(b) || b.contains(a)) return true
+        val pairs = a.windowed(2).groupingBy { it }.eachCount().toMutableMap()
+        var overlap = 0
+        for (pair in b.windowed(2)) {
+            val count = pairs[pair] ?: continue
+            if (count > 0) {
+                pairs[pair] = count - 1
+                overlap++
+            }
+        }
+        // Dice = 2 * overlap / total bigram count. Compare against 0.5 without division.
+        return overlap > 0 && 4 * overlap >= a.length + b.length - 2
+    }
+
     private suspend fun insertTodoIfAbsent(message: CapturedMessageEntity, analysis: MessageAnalysisEntity?): Long? {
-        if (findTodoBySourceMessageId(message.id) != null) return null
+        val original = findTodoBySourceMessageId(message.id)
+        if (original?.status == TodoStatus.DONE.name) return null
+        val now = System.currentTimeMillis()
         val deadline = analysis?.deadline?.takeIf { it.isNotBlank() && message.body.orEmpty().contains(it) }
         val title = listOfNotNull(analysis?.suggestedAction, analysis?.summary, message.body, message.conversationLabel)
             .firstOrNull { it.isNotBlank() }?.take(160) ?: "消息待办"
+        val due = DeadlineParser.parseMillis(deadline, message.sourceMessageTimeMillis ?: message.receivedAtMillis)
+        val label = message.conversationLabel
+        val recent = if (original == null && !label.isNullOrBlank()) {
+            findRecentActiveTodosByConversation(message.sourceType, label, now - 43_200_000L)
+        } else emptyList()
+        val match = original ?: recent.firstOrNull { similarTitles(it.title, title) }
+            ?: recent.singleOrNull()?.takeIf {
+                deadline != null && (it.deadlineText != deadline || it.deadlineAtMillis != due)
+            }
+        if (match != null) {
+            val changed = deadline != null && (match.deadlineText != deadline || match.deadlineAtMillis != due)
+            upsertTodo(match.copy(priority = if (analysis?.priority == "P0") "P0" else match.priority,
+                deadlineText = deadline ?: match.deadlineText,
+                deadlineAtMillis = if (changed) due else match.deadlineAtMillis,
+                lastRemindedAtMillis = if (changed) null else match.lastRemindedAtMillis,
+                remindCount = if (changed) 0 else match.remindCount, updatedAtMillis = now))
+            return null
+        }
         return upsertTodo(TodoEntity(sourceMessageId = message.id, title = title,
             priority = analysis?.priority ?: "P1", deadlineText = deadline,
-            deadlineAtMillis = DeadlineParser.parseMillis(deadline, message.sourceMessageTimeMillis ?: message.receivedAtMillis),
-            createdAtMillis = System.currentTimeMillis()))
+            deadlineAtMillis = due, createdAtMillis = now))
     }
 
     suspend fun saveCorrection(item: MessageWithAnalysis, priority: PriorityLevel, note: String?) = db.withTransaction {

@@ -23,7 +23,7 @@ class WeChatWeComNotificationParser : NotificationParser {
 
     override fun parse(snapshot: RawNotificationSnapshot, options: ParseOptions): ParseOutcome = with(snapshot) {
         val source = SourceType.fromPackageName(packageName, options.selfTestPackage)
-        if (source !in setOf(SourceType.WECHAT, SourceType.WECOM, SourceType.QQ,
+        if (source !in MessageFilterEngine.DIRECT_IM_SOURCES && source !in setOf(SourceType.GITHUB,
                 SourceType.QQ_MAIL, SourceType.GMAIL, SourceType.SELF_TEST)) {
             return ParseOutcome.Ignored("unsupported_package")
         }
@@ -33,6 +33,7 @@ class WeChatWeComNotificationParser : NotificationParser {
         val lines = textLines.filter(String::isNotBlank)
         val parsed = when {
             source == SourceType.QQ_MAIL || source == SourceType.GMAIL -> normalizeEmail(source, lines)
+            source == SourceType.GITHUB -> listOf(normalizeGitHub(lines))
             messages.isNotEmpty() -> messages.map { normalize(source, it.text, it) }
             lines.isNotEmpty() && bigText.isNullOrBlank() ->
                 lines.map { normalize(source, it, note = "inbox_style_line") }
@@ -51,6 +52,30 @@ class WeChatWeComNotificationParser : NotificationParser {
 
     private fun String.isRedacted() =
         contains("Sensitive notification content hidden", true) || contains("敏感通知内容已隐藏")
+
+    private fun RawNotificationSnapshot.normalizeGitHub(lines: List<String>): NormalizedMessage {
+        val rawTitle = title.clean()?.takeUnless { it.equals("GitHub", ignoreCase = true) }
+            ?: titleBig.clean() ?: conversationTitle.clean() ?: title.clean()
+        val cleanTitle = rawTitle?.takeUnless { it.isRedacted() }
+        val raw = bigText.clean() ?: text.clean() ?: lines.joinToString("\n").clean()
+        val (status, kind) = when {
+            rawTitle?.isRedacted() == true || raw?.isRedacted() == true ->
+                CaptureStatus.SENSITIVE_REDACTED to ContentKind.HIDDEN_OR_REDACTED
+            isGroupSummary -> CaptureStatus.GROUP_SUMMARY to ContentKind.SUMMARY
+            raw == null -> CaptureStatus.BODY_HIDDEN to ContentKind.EMPTY
+            hidden.matches(raw) -> CaptureStatus.BODY_HIDDEN to ContentKind.HIDDEN_OR_REDACTED
+            cleanTitle == null -> CaptureStatus.PARTIAL to ContentKind.TEXT
+            else -> CaptureStatus.COMPLETE to ContentKind.TEXT
+        }
+        val group = isGroupConversation == true
+        return NormalizedMessage(
+            SourceType.GITHUB, packageName, notificationKey, notificationId, tag, groupKey,
+            if (group) ChatType.GROUP else ChatType.UNKNOWN, cleanTitle, cleanTitle.takeIf { group },
+            cleanTitle, raw.takeUnless { kind == ContentKind.HIDDEN_OR_REDACTED }, rawTitle, raw,
+            postTimeMillis, null, null, status, kind, if (cleanTitle == null) "title_unavailable" else null,
+            diagnosticMetaJson
+        )
+    }
 
     private fun RawNotificationSnapshot.normalizeEmail(
         source: SourceType, lines: List<String>

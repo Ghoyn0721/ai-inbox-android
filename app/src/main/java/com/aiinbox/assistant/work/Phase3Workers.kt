@@ -11,6 +11,21 @@ import java.time.Duration
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
+class AnalysisRecoveryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = try {
+        // KEEP coalesces requests made while this worker runs. Retry this work on a continuing outage.
+        var transientFailure = false
+        (applicationContext as AiInboxApplication).container.coordinator.recoverPendingMessages {
+            transientFailure = true
+        }
+        if (transientFailure && runAttemptCount < 3) Result.retry() else Result.success()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        if (runAttemptCount < 3) Result.retry() else Result.failure()
+    }
+}
+
 class TodoReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
         (applicationContext as AiInboxApplication).container.todoReminderRunner.runOnce()
@@ -44,8 +59,17 @@ class DailyBriefingWorker(context: Context, params: WorkerParameters) : Coroutin
 }
 
 object WorkflowScheduler {
+    private const val RECOVERY = "analysis_recovery"
     private const val REMINDERS = "todo_reminders"
     private const val BRIEFING = "daily_briefing"
+
+    fun scheduleRecovery(context: Context) {
+        val request = OneTimeWorkRequestBuilder<AnalysisRecoveryWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(RECOVERY, ExistingWorkPolicy.KEEP, request)
+    }
 
     fun scheduleAll(context: Context, prefs: AiPreferences) {
         scheduleTodoReminders(context, prefs.todoReminder.value)
@@ -87,6 +111,7 @@ object WorkflowScheduler {
     fun cancelAll(context: Context) {
         val manager = WorkManager.getInstance(context)
         manager.cancelUniqueWork(REMINDERS)
+        manager.cancelUniqueWork(RECOVERY)
         manager.cancelAllWorkByTag(BRIEFING)
     }
 }

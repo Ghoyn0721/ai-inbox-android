@@ -21,6 +21,7 @@ class AiInboxApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         WorkflowScheduler.scheduleAll(this, container.ai)
+        WorkflowScheduler.scheduleRecovery(this)
         container.submit { container.coordinator.runRetentionCleanupIfNeeded() }
     }
 }
@@ -33,8 +34,10 @@ class AppContainer(context: Context) {
     val analyzer = OpenAiCompatibleAnalyzer()
     val notifier = PriorityAlertNotifier(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val gate = Mutex()
-    val coordinator = AnalysisCoordinator(repository, ai, vault, analyzer, notifier, scope, gate)
+    internal val gate = Mutex()
+    val coordinator = AnalysisCoordinator(repository, ai, vault, analyzer, notifier, scope, gate) {
+        WorkflowScheduler.scheduleRecovery(context)
+    }
     val briefingManager = DailyBriefingManager(repository, ai, vault, analyzer, notifier, gate)
     val todoReminderRunner = TodoReminderRunner(repository, ai, notifier, gate)
 
@@ -58,17 +61,37 @@ data class ListenerSettings(
     val includeRawExtrasInDiagnostics: Boolean = false,
     val captureQq: Boolean = true,
     val captureQqMail: Boolean = true,
-    val captureGmail: Boolean = true
+    val captureGmail: Boolean = true,
+    val captureDingTalk: Boolean = true,
+    val captureDiscord: Boolean = true,
+    val captureGitHub: Boolean = true
 ) {
-    fun accepts(pkg: String, self: String) = when (SourceType.fromPackageName(pkg, self)) {
+    fun accepts(pkg: String, self: String) = enabled(SourceType.fromPackageName(pkg, self))
+
+    fun enabled(source: SourceType) = when (source) {
         SourceType.WECHAT -> captureWeChat
         SourceType.WECOM -> captureWeCom
         SourceType.QQ -> captureQq
         SourceType.QQ_MAIL -> captureQqMail
+        SourceType.DINGTALK -> captureDingTalk
+        SourceType.DISCORD -> captureDiscord
+        SourceType.GITHUB -> captureGitHub
         SourceType.GMAIL -> captureGmail
         SourceType.SELF_TEST -> captureSelfTest
         else -> false
     }
+
+    fun withSources(sources: Map<String, Boolean>) = copy(
+        captureWeChat = sources["WECHAT"] ?: captureWeChat,
+        captureWeCom = sources["WECOM"] ?: captureWeCom,
+        captureQq = sources["QQ"] ?: captureQq,
+        captureDingTalk = sources["DINGTALK"] ?: captureDingTalk,
+        captureDiscord = sources["DISCORD"] ?: captureDiscord,
+        captureGitHub = sources["GITHUB"] ?: captureGitHub,
+        captureQqMail = sources["QQ_MAIL"] ?: captureQqMail,
+        captureGmail = sources["GMAIL"] ?: captureGmail,
+        captureSelfTest = sources["SELF_TEST"] ?: captureSelfTest
+    )
 }
 
 class ListenerPreferences(context: Context) {
@@ -79,6 +102,9 @@ class ListenerPreferences(context: Context) {
         store.getBoolean("summary", true), store.getBoolean("preview", false),
         captureQq = store.getBoolean("qq", true),
         captureQqMail = store.getBoolean("qq_mail", true),
+        captureDingTalk = store.getBoolean("dingtalk", true),
+        captureDiscord = store.getBoolean("discord", true),
+        captureGitHub = store.getBoolean("github", true),
         captureGmail = store.getBoolean("gmail", true)
     ))
     val settings = current.asStateFlow()
@@ -87,6 +113,9 @@ class ListenerPreferences(context: Context) {
         current.value = value
         store.edit().putBoolean("wechat", value.captureWeChat).putBoolean("wecom", value.captureWeCom)
             .putBoolean("qq", value.captureQq).putBoolean("qq_mail", value.captureQqMail)
+            .putBoolean("dingtalk", value.captureDingTalk)
+            .putBoolean("discord", value.captureDiscord)
+            .putBoolean("github", value.captureGitHub)
             .putBoolean("gmail", value.captureGmail)
             .putBoolean("self", value.captureSelfTest).putBoolean("ongoing", value.ignoreOngoing)
             .putBoolean("summary", value.ignoreGroupSummary)
